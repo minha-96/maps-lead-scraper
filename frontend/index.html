@@ -112,7 +112,7 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
-    const API_BASE = "http://127.0.0.1:8000";
+    const API_BASE = "https://maps-lead-scraper-9pbq.onrender.com";
     let currentJobId = null;
     let leafletMap = null;
     let centerPin = null;
@@ -269,7 +269,7 @@
         document.getElementById("exportBtn").style.display = "inline-block";
         status.textContent = `Found ${data.count} leads (Job ID: ${data.job_id.slice(0, 8)}...)`;
       } catch {
-        status.textContent = "Error connecting to backend. Make sure uvicorn is running on port 8000.";
+        status.textContent = "Error connecting to Render backend. Please try again shortly.";
       }
     });
 
