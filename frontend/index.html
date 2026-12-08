@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Worldwide Maps Lead Scraper</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; background: #f7f9fc; color: #1f2937; }
+    .grid { display: grid; grid-template-columns: 360px 1fr; gap: 20px; align-items: start; }
+    .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    label { display: block; font-size: 13px; font-weight: 600; margin-top: 10px; margin-bottom: 4px; }
+    input[type="text"], input[type="number"] { width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; font-size: 13px; }
+    .checks { margin-top: 10px; font-size: 13px; }
+    button { margin-top: 12px; padding: 10px 14px; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    .btn-secondary { width: 100%; background: #e2e8f0; color: #0f172a; margin-top: 6px; }
+    .btn-primary { width: 100%; background: #2563eb; color: #fff; }
+    .btn-export { background: #059669; color: #fff; display: none; }
+    #map { height: 380px; border-radius: 10px; border: 1px solid #cbd5e1; background: #eef6ff; }
+    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
+    th, td { border: 1px solid #e5e7eb; padding: 8px; text-align: left; }
+    th { background: #f1f5f9; }
+    .hint { font-size: 12px; color: #64748b; margin-top: 4px; }
+  </style>
+</head>
+<body>
+  <h2>Worldwide Maps Lead &amp; Contact Finder</h2>
+
+  <div class="grid">
+    <div>
+      <div class="card">
+        <h3>1. Search, Map &amp; Filters</h3>
+
+        <label for="query">Category / Keyword</label>
+        <input id="query" type="text" value="IT companies" placeholder="e.g., IT companies, cafes" />
+
+        <label for="location">Worldwide Location</label>
+        <input id="location" type="text" value="Kochi, India" placeholder="e.g., Kochi, India or Berlin, Germany" />
+        <button type="button" class="btn-secondary" id="locateBtn">Find Location on Map</button>
+        <div class="hint">Or click anywhere on the map to set Latitude &amp; Longitude.</div>
+
+        <div class="row-2">
+          <div>
+            <label for="lat">Latitude</label>
+            <input id="lat" type="number" step="any" value="9.9312" />
+          </div>
+          <div>
+            <label for="lng">Longitude</label>
+            <input id="lng" type="number" step="any" value="76.2673" />
+          </div>
+        </div>
+
+        <div class="row-2">
+          <div>
+            <label for="radiusKm">Radius (km)</label>
+            <input id="radiusKm" type="number" step="1" min="1" max="200" value="10" />
+          </div>
+          <div>
+            <label for="minRating">Min Rating</label>
+            <input id="minRating" type="number" step="0.1" min="0" max="5" value="0" />
+          </div>
+        </div>
+
+        <div class="checks">
+          <label><input id="hasEmail" type="checkbox" /> Has Email Only</label>
+          <label><input id="hasPhone" type="checkbox" /> Has Phone Only</label>
+        </div>
+
+        <label>2. Select Data Fields to Show &amp; Export</label>
+        <div class="fields" id="fieldBoxes">
+          <label><input type="checkbox" value="business_name" checked /> Business Name</label>
+          <label><input type="checkbox" value="category" checked /> Category</label>
+          <label><input type="checkbox" value="sub_niche" checked /> Sub-Niche</label>
+          <label><input type="checkbox" value="email" checked /> Email ID</label>
+          <label><input type="checkbox" value="phone" checked /> Phone</label>
+          <label><input type="checkbox" value="website" checked /> Website</label>
+          <label><input type="checkbox" value="address" checked /> Address</label>
+          <label><input type="checkbox" value="country" checked /> Country</label>
+          <label><input type="checkbox" value="latitude" checked /> Latitude</label>
+          <label><input type="checkbox" value="longitude" checked /> Longitude</label>
+          <label><input type="checkbox" value="maps_url" checked /> Maps URL</label>
+          <label><input type="checkbox" value="rating" checked /> Rating</label>
+          <label><input type="checkbox" value="lead_score" checked /> Lead Score</label>
+        </div>
+
+        <button type="button" class="btn-primary" id="runBtn">Find Leads</button>
+        <button type="button" class="btn-export" id="exportBtn">Download CSV</button>
+        <div class="hint" id="status"></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h3>3. Interactive World Map</h3>
+        <div id="map"></div>
+        <div class="hint">Shows center pin, search radius, grid cells, and lead pins even if external map tiles are blocked.</div>
+      </div>
+
+      <div class="card">
+        <h3>4. Leads Table</h3>
+        <div style="overflow-x: auto;">
+          <table id="resultsTable">
+            <thead></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const API_BASE = "http://127.0.0.1:8000";
+    let currentJobId = null;
+    let leafletMap = null;
+    let centerPin = null;
+    let radiusCircle = null;
+    let gridLayer = null;
+    let resultLayer = null;
+
+    function computeGrid(lat, lng, radiusKm, gridSize = 3) {
+      const latDelta = radiusKm / 111.0;
+      const cosLat = Math.max(Math.cos((lat * Math.PI) / 180), 0.1);
+      const lngDelta = radiusKm / (111.0 * cosLat);
+      const steps = [-1, 0, 1];
+      const cells = [];
+      for (const r of steps) {
+        for (const c of steps) {
+          cells.push({
+            lat: Number((lat + r * latDelta).toFixed(6)),
+            lng: Number((lng + c * lngDelta).toFixed(6))
+          });
+        }
+      }
+      return cells;
+    }
+
+    function syncMapOverlays() {
+      const lat = parseFloat(document.getElementById("lat").value) || 9.9312;
+      const lng = parseFloat(document.getElementById("lng").value) || 76.2673;
+      const radiusKm = parseFloat(document.getElementById("radiusKm").value) || 10;
+      if (!leafletMap || !centerPin || !radiusCircle || !gridLayer) return;
+
+      centerPin.setLatLng([lat, lng]);
+      radiusCircle.setLatLng([lat, lng]).setRadius(radiusKm * 1000);
+      gridLayer.clearLayers();
+
+      computeGrid(lat, lng, radiusKm, 3).forEach((pt) => {
+        L.circleMarker([pt.lat, pt.lng], {
+          radius: 4,
+          color: "#475569",
+          fillColor: "#94a3b8",
+          fillOpacity: 0.7
+        }).addTo(gridLayer);
+      });
+    }
+
+    if (typeof L !== "undefined") {
+      leafletMap = L.map("map", { preferCanvas: true }).setView([9.9312, 76.2673], 10);
+      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
+        attribution: "Tiles &copy; Esri",
+        maxZoom: 19
+      }).addTo(leafletMap);
+
+      centerPin = L.marker([9.9312, 76.2673]).addTo(leafletMap);
+      radiusCircle = L.circle([9.9312, 76.2673], { radius: 10000, fillOpacity: 0.08 }).addTo(leafletMap);
+      gridLayer = L.layerGroup().addTo(leafletMap);
+      resultLayer = L.layerGroup().addTo(leafletMap);
+      syncMapOverlays();
+
+      leafletMap.on("click", (e) => {
+        const { lat, lng } = e.latlng;
+        document.getElementById("lat").value = lat.toFixed(4);
+        document.getElementById("lng").value = lng.toFixed(4);
+        syncMapOverlays();
+      });
+    }
+
+    document.getElementById("radiusKm").addEventListener("input", syncMapOverlays);
+    document.getElementById("lat").addEventListener("input", syncMapOverlays);
+    document.getElementById("lng").addEventListener("input", syncMapOverlays);
+
+    document.getElementById("locateBtn").addEventListener("click", async () => {
+      const q = document.getElementById("location").value.trim();
+      const status = document.getElementById("status");
+      if (!q) return;
+      status.textContent = "Locating on map...";
+      try {
+        const res = await fetch(`${API_BASE}/api/geocode?q=${encodeURIComponent(q)}`);
+        if (!res.ok) {
+          status.textContent = "Location not found on map.";
+          return;
+        }
+        const geo = await res.json();
+        document.getElementById("lat").value = Number(geo.lat).toFixed(4);
+        document.getElementById("lng").value = Number(geo.lng).toFixed(4);
+        if (leafletMap) {
+          leafletMap.setView([geo.lat, geo.lng], 11);
+        }
+        syncMapOverlays();
+        status.textContent = `Map centered on: ${geo.display_name}`;
+      } catch {
+        status.textContent = "Could not reach /api/geocode.";
+      }
+    });
+
+    function getSelectedFields() {
+      return Array.from(document.querySelectorAll("#fieldBoxes input:checked")).map((cb) => cb.value);
+    }
+
+    function renderTable(columns, leads) {
+      const thead = document.querySelector("#resultsTable thead");
+      const tbody = document.querySelector("#resultsTable tbody");
+      thead.innerHTML = "<tr>" + columns.map((c) => `<th>${c}</th>`).join("") + "</tr>";
+      tbody.innerHTML = leads.map((row) =>
+        "<tr>" + columns.map((c) => `<td>${row[c] ?? ""}</td>`).join("") + "</tr>"
+      ).join("");
+    }
+
+    function renderMarkers(leads) {
+      if (!resultLayer) return;
+      resultLayer.clearLayers();
+      const baseLat = parseFloat(document.getElementById("lat").value) || 9.9312;
+      const baseLng = parseFloat(document.getElementById("lng").value) || 76.2673;
+
+      leads.forEach((lead, idx) => {
+        const lat = Number(lead.latitude) || (baseLat + idx * 0.01);
+        const lng = Number(lead.longitude) || (baseLng + idx * 0.01);
+        const marker = L.circleMarker([lat, lng], {
+          radius: 8,
+          color: "#1d4ed8",
+          fillColor: "#2563eb",
+          fillOpacity: 0.85
+        }).addTo(resultLayer);
+        marker.bindPopup(`<b>${lead.business_name || "Business"}</b><br/>${lead.email || "No email"}<br/>${lead.phone || ""}`);
+      });
+    }
+
+    document.getElementById("runBtn").addEventListener("click", async () => {
+      const status = document.getElementById("status");
+      status.textContent = "Searching & enriching leads...";
+      syncMapOverlays();
+
+      const payload = {
+        query: document.getElementById("query").value.trim() || "IT companies",
+        location: document.getElementById("location").value.trim() || "Kochi, India",
+        lat: parseFloat(document.getElementById("lat").value) || 9.9312,
+        lng: parseFloat(document.getElementById("lng").value) || 76.2673,
+        radius_km: parseFloat(document.getElementById("radiusKm").value) || 10,
+        limit: 10,
+        selected_fields: getSelectedFields(),
+        has_email_only: document.getElementById("hasEmail").checked,
+        has_phone_only: document.getElementById("hasPhone").checked,
+        min_rating: parseFloat(document.getElementById("minRating").value) || 0
+      };
+
+      try {
+        const res = await fetch(`${API_BASE}/api/scrape`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        currentJobId = data.job_id;
+        renderTable(data.columns || payload.selected_fields, data.leads || []);
+        renderMarkers(data.leads || []);
+        document.getElementById("exportBtn").style.display = "inline-block";
+        status.textContent = `Found ${data.count} leads (Job ID: ${data.job_id.slice(0, 8)}...)`;
+      } catch {
+        status.textContent = "Error connecting to backend. Make sure uvicorn is running on port 8000.";
+      }
+    });
+
+    document.getElementById("exportBtn").addEventListener("click", () => {
+      if (currentJobId) {
+        window.location.href = `${API_BASE}/api/export/${currentJobId}`;
+      }
+    });
+  </script>
+</body>
+</html>
