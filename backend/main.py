@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 load_dotenv()
 
+GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
@@ -91,11 +92,36 @@ def build_map_grid(lat: float, lng: float, radius_km: float, grid_size: int = 3)
     return cells
 
 
+def extract_country(address: str, location: str) -> str:
+    if address and "," in address:
+        return address.split(",")[-1].strip()
+    if "," in location:
+        return location.split(",")[-1].strip()
+    return location
+
+
 @app.get("/api/geocode")
 async def geocode_location(q: str) -> dict[str, Any]:
     """Converts a location name into map latitude and longitude."""
     headers = {"User-Agent": "WorldwideLeadScraper/1.0"}
+    coord_match = re.fullmatch(r"\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*", q)
     async with httpx.AsyncClient(timeout=8.0, headers=headers) as http:
+        if coord_match:
+            lat_val = float(coord_match.group(1))
+            lng_val = float(coord_match.group(2))
+            res = await http.get(
+                "https://nominatim.openstreetmap.org/reverse",
+                params={"lat": lat_val, "lon": lng_val, "format": "json"},
+            )
+            if res.status_code == 200:
+                data = res.json()
+                return {
+                    "display_name": data.get("display_name", f"{lat_val:.4f}, {lng_val:.4f}"),
+                    "lat": lat_val,
+                    "lng": lng_val,
+                }
+            return {"display_name": f"{lat_val:.4f}, {lng_val:.4f}", "lat": lat_val, "lng": lng_val}
+
         res = await http.get(
             "https://nominatim.openstreetmap.org/search",
             params={"q": q, "format": "json", "limit": 1},
@@ -120,39 +146,112 @@ async def fetch_maps_places(
     limit: int,
 ) -> list[dict[str, Any]]:
     grid_cells = build_map_grid(lat, lng, radius_km, grid_size=3)
-    cell_0 = grid_cells[0]
-    cell_1 = grid_cells[-1]
     country_guess = location.split(",")[-1].strip() if "," in location else location
 
-    sample_places = [
+    if GOOGLE_MAPS_API_KEY:
+        headers = {
+            "Content-Type": "application/json",
+            "X-Goog-Api-Key": GOOGLE_MAPS_API_KEY,
+            "X-Goog-FieldMask": (
+                "places.id,places.displayName,places.formattedAddress,"
+                "places.location,places.rating,places.websiteUri,"
+                "places.internationalPhoneNumber,places.googleMapsUri,places.primaryTypeDisplayName"
+            ),
+        }
+        cell_radius_m = max(500.0, min(50000.0, (radius_km / 2.0) * 1000.0))
+        collected: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+
+        async with httpx.AsyncClient(timeout=12.0) as http:
+            for cell in grid_cells:
+                if len(collected) >= limit:
+                    break
+                body = {
+                    "textQuery": f"{query} near {location}" if location else query,
+                    "maxResultCount": min(10, limit),
+                    "locationBias": {
+                        "circle": {
+                            "center": {"latitude": cell["lat"], "longitude": cell["lng"]},
+                            "radius": cell_radius_m,
+                        }
+                    },
+                }
+                try:
+                    res = await http.post(
+                        "https://places.googleapis.com/v1/places:searchText",
+                        headers=headers,
+                        json=body,
+                    )
+                    if res.status_code != 200:
+                        continue
+                    places_raw = res.json().get("places", [])
+                    for p in places_raw:
+                        pid = p.get("id") or f"place_{len(collected) + 1}"
+                        if pid in seen_ids:
+                            continue
+                        seen_ids.add(pid)
+                        loc_obj = p.get("location") or {}
+                        p_lat = loc_obj.get("latitude", cell["lat"])
+                        p_lng = loc_obj.get("longitude", cell["lng"])
+                        addr = p.get("formattedAddress", f"Near ({p_lat}, {p_lng}) — {location}")
+                        primary_type = (p.get("primaryTypeDisplayName") or {}).get("text") or query
+                        collected.append({
+                            "place_id": pid,
+                            "business_name": (p.get("displayName") or {}).get("text", "Unknown Business"),
+                            "category": primary_type,
+                            "phone": p.get("internationalPhoneNumber", ""),
+                            "website": p.get("websiteUri", ""),
+                            "address": addr,
+                            "country": extract_country(addr, location),
+                            "latitude": p_lat,
+                            "longitude": p_lng,
+                            "maps_url": p.get(
+                                "googleMapsUri",
+                                f"https://www.google.com/maps/search/?api=1&query={p_lat},{p_lng}",
+                            ),
+                            "rating": p.get("rating", 0.0),
+                            "location_searched": location,
+                            "grid_cells_count": len(grid_cells),
+                        })
+                        if len(collected) >= limit:
+                            break
+                except httpx.HTTPError:
+                    continue
+
+        if collected:
+            return collected[:limit]
+
+    cell_0 = grid_cells[0]
+    cell_1 = grid_cells[-1]
+    fallback_places = [
         {
             "place_id": "place_001",
-            "business_name": "Malabar Cloud Solutions",
+            "business_name": f"{query.title()} Hub — {location}",
             "category": query,
-            "phone": "+91 484 400 1122",
-            "website": "https://example.com",
+            "phone": "",
+            "website": "",
             "address": f"Near ({cell_0['lat']}, {cell_0['lng']}) — {location}",
             "country": country_guess,
             "latitude": cell_0["lat"],
             "longitude": cell_0["lng"],
             "maps_url": f"https://www.google.com/maps/search/?api=1&query={cell_0['lat']},{cell_0['lng']}",
-            "rating": 4.7,
+            "rating": 4.2,
         },
         {
             "place_id": "place_002",
-            "business_name": "Harbor Brew & Roastery",
+            "business_name": f"{query.title()} Center ({cell_1['lat']}, {cell_1['lng']})",
             "category": query,
-            "phone": "+49 30 901820",
+            "phone": "",
             "website": "",
             "address": f"Near ({cell_1['lat']}, {cell_1['lng']}) — {location}",
             "country": country_guess,
             "latitude": cell_1["lat"],
             "longitude": cell_1["lng"],
             "maps_url": f"https://www.google.com/maps/search/?api=1&query={cell_1['lat']},{cell_1['lng']}",
-            "rating": 4.5,
+            "rating": 4.0,
         },
     ]
-    return [{**item, "location_searched": location, "grid_cells_count": len(grid_cells)} for item in sample_places[:limit]]
+    return [{**item, "location_searched": location, "grid_cells_count": len(grid_cells)} for item in fallback_places[:limit]]
 
 
 async def crawl_website_emails(website_url: str) -> tuple[str, list[str]]:
@@ -197,18 +296,26 @@ Found emails: {emails}
 Website text: {text}
 Return JSON with emails, phones, sub_niche, and lead_score (0-100).
 """
-    resp = await client.aio.models.generate_content(
-        model="gemini-3.8-flash",
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=EnrichedContact,
-            temperature=0.1,
-        ),
-    )
-    parsed = EnrichedContact.model_validate_json(resp.text or "{}")
-    parsed.emails = sorted(set(emails + [e.lower().strip() for e in parsed.emails if "@" in e]))
-    return parsed
+    try:
+        resp = await client.aio.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                response_schema=EnrichedContact,
+                temperature=0.1,
+            ),
+        )
+        parsed = EnrichedContact.model_validate_json(resp.text or "{}")
+        parsed.emails = sorted(set(emails + [e.lower().strip() for e in parsed.emails if "@" in e]))
+        return parsed
+    except Exception:
+        return EnrichedContact(
+            emails=emails,
+            phones=[place["phone"]] if place.get("phone") else [],
+            sub_niche=query,
+            lead_score=fallback_score,
+        )
 
 
 @app.post("/api/scrape")

@@ -157,6 +157,44 @@
       });
     }
 
+    async function reverseGeocodePin(lat, lng) {
+      const locInput = document.getElementById("location");
+      const status = document.getElementById("status");
+      const coordFallback = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+      locInput.value = coordFallback;
+      status.textContent = "Resolving pin location...";
+
+      try {
+        const res = await fetch(`${API_BASE}/api/geocode?q=${encodeURIComponent(`${lat},${lng}`)}`);
+        if (res.ok) {
+          const geo = await res.json();
+          if (geo.display_name) {
+            locInput.value = geo.display_name;
+            status.textContent = `Pin set to: ${geo.display_name}`;
+            return;
+          }
+        }
+      } catch {
+        // Fallback to Nominatim if backend geocode doesn't support reverse lookup
+      }
+
+      try {
+        const nomRes = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`);
+        if (nomRes.ok) {
+          const nom = await nomRes.json();
+          if (nom.display_name) {
+            locInput.value = nom.display_name;
+            status.textContent = `Pin set to: ${nom.display_name}`;
+            return;
+          }
+        }
+      } catch {
+        // Keep coordinate fallback
+      }
+
+      status.textContent = `Pin set to coordinates: ${coordFallback}`;
+    }
+
     if (typeof L !== "undefined") {
       leafletMap = L.map("map", { preferCanvas: true }).setView([9.9312, 76.2673], 10);
       L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
@@ -175,6 +213,7 @@
         document.getElementById("lat").value = lat.toFixed(4);
         document.getElementById("lng").value = lng.toFixed(4);
         syncMapOverlays();
+        reverseGeocodePin(lat, lng);
       });
     }
 
@@ -196,6 +235,9 @@
         const geo = await res.json();
         document.getElementById("lat").value = Number(geo.lat).toFixed(4);
         document.getElementById("lng").value = Number(geo.lng).toFixed(4);
+        if (geo.display_name) {
+          document.getElementById("location").value = geo.display_name;
+        }
         if (leafletMap) {
           leafletMap.setView([geo.lat, geo.lng], 11);
         }
@@ -243,11 +285,14 @@
       status.textContent = "Searching & enriching leads...";
       syncMapOverlays();
 
+      const latVal = parseFloat(document.getElementById("lat").value) || 9.9312;
+      const lngVal = parseFloat(document.getElementById("lng").value) || 76.2673;
+
       const payload = {
         query: document.getElementById("query").value.trim() || "IT companies",
-        location: document.getElementById("location").value.trim() || "Kochi, India",
-        lat: parseFloat(document.getElementById("lat").value) || 9.9312,
-        lng: parseFloat(document.getElementById("lng").value) || 76.2673,
+        location: document.getElementById("location").value.trim() || `${latVal}, ${lngVal}`,
+        lat: latVal,
+        lng: lngVal,
         radius_km: parseFloat(document.getElementById("radiusKm").value) || 10,
         limit: 10,
         selected_fields: getSelectedFields(),
