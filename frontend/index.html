@@ -18,7 +18,7 @@
     .btn-secondary { width: 100%; background: #e2e8f0; color: #0f172a; margin-top: 6px; }
     .btn-primary { width: 100%; background: #2563eb; color: #fff; }
     .btn-export { background: #059669; color: #fff; display: none; }
-    #map { height: 380px; border-radius: 10px; border: 1px solid #cbd5e1; background: #eef6ff; }
+    #map { height: 380px; border-radius: 10px; border: 1px solid #cbd5e1; background: #eef6ff; position: relative; }
     table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
     th, td { border: 1px solid #e5e7eb; padding: 8px; text-align: left; }
     th { background: #f1f5f9; }
@@ -211,25 +211,45 @@
     }
 
     if (typeof L !== "undefined") {
-      leafletMap = L.map("map", { preferCanvas: true }).setView([9.9312, 76.2673], 10);
-      L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}", {
-        attribution: "Tiles &copy; Esri",
-        maxZoom: 19
-      }).addTo(leafletMap);
+      try {
+        leafletMap = L.map("map", { preferCanvas: true }).setView([9.9312, 76.2673], 10);
 
-      centerPin = L.marker([9.9312, 76.2673]).addTo(leafletMap);
-      radiusCircle = L.circle([9.9312, 76.2673], { radius: 10000, fillOpacity: 0.08 }).addTo(leafletMap);
-      gridLayer = L.layerGroup().addTo(leafletMap);
-      resultLayer = L.layerGroup().addTo(leafletMap);
-      syncMapOverlays();
+        const esriTiles = L.tileLayer(
+          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+          { attribution: "Tiles &copy; Esri", maxZoom: 19 }
+        );
+        const osmTiles = L.tileLayer(
+          "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+          { attribution: "&copy; OpenStreetMap", maxZoom: 19 }
+        );
 
-      leafletMap.on("click", (e) => {
-        const { lat, lng } = e.latlng;
-        document.getElementById("lat").value = lat.toFixed(4);
-        document.getElementById("lng").value = lng.toFixed(4);
+        esriTiles.addTo(leafletMap);
+        esriTiles.on("tileerror", () => {
+          if (!leafletMap.hasLayer(osmTiles)) {
+            osmTiles.addTo(leafletMap);
+          }
+        });
+
+        centerPin = L.marker([9.9312, 76.2673]).addTo(leafletMap);
+        radiusCircle = L.circle([9.9312, 76.2673], { radius: 10000, fillOpacity: 0.08 }).addTo(leafletMap);
+        gridLayer = L.layerGroup().addTo(leafletMap);
+        resultLayer = L.layerGroup().addTo(leafletMap);
         syncMapOverlays();
-        reverseGeocodePin(lat, lng);
-      });
+
+        leafletMap.on("click", (e) => {
+          const { lat, lng } = e.latlng;
+          document.getElementById("lat").value = lat.toFixed(4);
+          document.getElementById("lng").value = lng.toFixed(4);
+          syncMapOverlays();
+          reverseGeocodePin(lat, lng);
+        });
+      } catch (err) {
+        document.getElementById("map").innerHTML =
+          `<div style="padding:16px;color:#b91c1c;font-size:13px;">Map failed to initialize: ${err.message}</div>`;
+      }
+    } else {
+      document.getElementById("map").innerHTML =
+        "<div style='padding:16px;color:#b91c1c;font-size:13px;'>Leaflet library did not load from unpkg.com.</div>";
     }
 
     document.getElementById("radiusKm").addEventListener("input", syncMapOverlays);
@@ -257,31 +277,39 @@
       try {
         const parts = q.split(",").map((s) => s.trim()).filter(Boolean);
         const cityName = parts[0] || q;
-        const regionTokens = parts.slice(1).join(" ").toLowerCase().split(/[\s,]+/).filter((t) => t.length > 1);
+        const regionText = parts.slice(1).join(" ").toLowerCase();
+        const regionTokens = regionText.split(/[\s,]+/).filter((t) => t.length > 1);
+        const wantsIndia = /\bindia\b/.test(regionText) || parts.some((p) => p.toLowerCase() === "in");
 
-        const omRes = await fetch(
-          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=10&language=en&format=json`
-        );
-        if (omRes.ok) {
+        async function queryOpenMeteo(withIndiaCode) {
+          const ccParam = withIndiaCode && wantsIndia ? "&countryCode=IN" : "";
+          const omRes = await fetch(
+            `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=10&language=en&format=json${ccParam}`
+          );
+          if (!omRes.ok) return null;
           const omData = await omRes.json();
           const list = omData.results || [];
-          const top =
+          if (!list.length) return null;
+
+          return (
             list.find((item) => {
-              const hay = `${item.name || ""} ${item.admin1 || ""} ${item.country || ""}`.toLowerCase();
+              const hay = `${item.name || ""} ${item.admin1 || ""} ${item.country || ""} ${item.country_code || ""}`.toLowerCase();
               return regionTokens.length > 0 && regionTokens.every((tok) => hay.includes(tok));
             }) ||
             list.find((item) => {
-              const hay = `${item.admin1 || ""} ${item.country || ""}`.toLowerCase();
+              const hay = `${item.admin1 || ""} ${item.country || ""} ${item.country_code || ""}`.toLowerCase();
               return regionTokens.some((tok) => tok.length > 2 && hay.includes(tok));
             }) ||
-            list[0];
+            list[0]
+          );
+        }
 
-          if (top) {
-            const label = [top.name, top.admin1, top.country].filter(Boolean).join(", ") || q;
-            applyMapLocation(top.latitude, top.longitude, label);
-            status.textContent = `Map centered on: ${label}`;
-            return;
-          }
+        const top = (await queryOpenMeteo(true)) || (await queryOpenMeteo(false));
+        if (top) {
+          const label = [top.name, top.admin1, top.country].filter(Boolean).join(", ") || q;
+          applyMapLocation(top.latitude, top.longitude, label);
+          status.textContent = `Map centered on: ${label}`;
+          return;
         }
       } catch {
         // Fallback also failed
