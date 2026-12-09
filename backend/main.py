@@ -103,38 +103,67 @@ def extract_country(address: str, location: str) -> str:
 @app.get("/api/geocode")
 async def geocode_location(q: str) -> dict[str, Any]:
     """Converts a location name into map latitude and longitude."""
-    headers = {"User-Agent": "WorldwideLeadScraper/1.0"}
+    query_clean = q.replace(",", ", ").strip()
+    headers = {"User-Agent": "WorldwideLeadScraper/1.0 (contact@example.com)"}
     coord_match = re.fullmatch(r"\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*", q)
+
     async with httpx.AsyncClient(timeout=8.0, headers=headers) as http:
         if coord_match:
             lat_val = float(coord_match.group(1))
             lng_val = float(coord_match.group(2))
-            res = await http.get(
-                "https://nominatim.openstreetmap.org/reverse",
-                params={"lat": lat_val, "lon": lng_val, "format": "json"},
-            )
-            if res.status_code == 200:
-                data = res.json()
-                return {
-                    "display_name": data.get("display_name", f"{lat_val:.4f}, {lng_val:.4f}"),
-                    "lat": lat_val,
-                    "lng": lng_val,
-                }
+            try:
+                res = await http.get(
+                    "https://nominatim.openstreetmap.org/reverse",
+                    params={"lat": lat_val, "lon": lng_val, "format": "json"},
+                )
+                if res.status_code == 200 and isinstance(res.json(), dict):
+                    data = res.json()
+                    return {
+                        "display_name": data.get("display_name", f"{lat_val:.4f}, {lng_val:.4f}"),
+                        "lat": lat_val,
+                        "lng": lng_val,
+                    }
+            except httpx.HTTPError:
+                pass
             return {"display_name": f"{lat_val:.4f}, {lng_val:.4f}", "lat": lat_val, "lng": lng_val}
 
-        res = await http.get(
-            "https://nominatim.openstreetmap.org/search",
-            params={"q": q, "format": "json", "limit": 1},
-        )
-        data = res.json() if res.status_code == 200 else []
-    if not data:
-        raise HTTPException(status_code=404, detail="Location not found on map")
-    top = data[0]
-    return {
-        "display_name": top.get("display_name", q),
-        "lat": float(top["lat"]),
-        "lng": float(top["lon"]),
-    }
+        for candidate in [q.strip(), query_clean, q.split(",")[0].strip()]:
+            if not candidate:
+                continue
+            try:
+                res = await http.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params={"q": candidate, "format": "json", "limit": 1},
+                )
+                data = res.json() if res.status_code == 200 else []
+                if data:
+                    top = data[0]
+                    return {
+                        "display_name": top.get("display_name", q),
+                        "lat": float(top["lat"]),
+                        "lng": float(top["lon"]),
+                    }
+            except httpx.HTTPError:
+                continue
+
+        try:
+            om_res = await http.get(
+                "https://geocoding-api.open-meteo.com/v1/search",
+                params={"name": q.split(",")[0].strip(), "count": 1, "language": "en", "format": "json"},
+            )
+            om_data = om_res.json().get("results") if om_res.status_code == 200 else []
+            if om_data:
+                top = om_data[0]
+                parts = [p for p in [top.get("name"), top.get("admin1"), top.get("country")] if p]
+                return {
+                    "display_name": ", ".join(parts) or q,
+                    "lat": float(top["latitude"]),
+                    "lng": float(top["longitude"]),
+                }
+        except httpx.HTTPError:
+            pass
+
+    raise HTTPException(status_code=404, detail="Location not found on map")
 
 
 async def fetch_maps_places(
@@ -243,130 +272,4 @@ async def fetch_maps_places(
             "category": query,
             "phone": "",
             "website": "",
-            "address": f"Near ({cell_1['lat']}, {cell_1['lng']}) — {location}",
-            "country": country_guess,
-            "latitude": cell_1["lat"],
-            "longitude": cell_1["lng"],
-            "maps_url": f"https://www.google.com/maps/search/?api=1&query={cell_1['lat']},{cell_1['lng']}",
-            "rating": 4.0,
-        },
-    ]
-    return [{**item, "location_searched": location, "grid_cells_count": len(grid_cells)} for item in fallback_places[:limit]]
-
-
-async def crawl_website_emails(website_url: str) -> tuple[str, list[str]]:
-    if not website_url:
-        return "", []
-    found: set[str] = set()
-    snippets: list[str] = []
-    base = website_url.rstrip("/")
-    async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as http:
-        for path in ["", "/contact", "/contact-us", "/about"]:
-            try:
-                res = await http.get(f"{base}{path}")
-                if res.status_code != 200:
-                    continue
-                soup = BeautifulSoup(res.text, "html.parser")
-                for a in soup.select("a[href^='mailto:']"):
-                    mail = a.get("href", "").replace("mailto:", "").split("?")[0].strip().lower()
-                    if mail:
-                        found.add(mail)
-                text = soup.get_text(" ", strip=True)
-                for m in EMAIL_REGEX.findall(text):
-                    found.add(m.lower())
-                snippets.append(text[:2000])
-            except httpx.HTTPError:
-                continue
-    return "\n".join(snippets)[:6000], sorted(found)
-
-
-async def enrich_lead(place: dict[str, Any], text: str, emails: list[str], query: str) -> EnrichedContact:
-    fallback_score = 75 if emails else (50 if place.get("phone") else 25)
-    if not client or not text:
-        return EnrichedContact(
-            emails=emails,
-            phones=[place["phone"]] if place.get("phone") else [],
-            sub_niche=query,
-            lead_score=fallback_score,
-        )
-    prompt = f"""
-Query: {query}
-Business: {place.get("business_name")}
-Found emails: {emails}
-Website text: {text}
-Return JSON with emails, phones, sub_niche, and lead_score (0-100).
-"""
-    try:
-        resp = await client.aio.models.generate_content(
-            model="gemini-2.5-flash",
-            contents=prompt,
-            config=types.GenerateContentConfig(
-                response_mime_type="application/json",
-                response_schema=EnrichedContact,
-                temperature=0.1,
-            ),
-        )
-        parsed = EnrichedContact.model_validate_json(resp.text or "{}")
-        parsed.emails = sorted(set(emails + [e.lower().strip() for e in parsed.emails if "@" in e]))
-        return parsed
-    except Exception:
-        return EnrichedContact(
-            emails=emails,
-            phones=[place["phone"]] if place.get("phone") else [],
-            sub_niche=query,
-            lead_score=fallback_score,
-        )
-
-
-@app.post("/api/scrape")
-async def scrape_leads(req: ScrapeRequest) -> dict[str, Any]:
-    places = await fetch_maps_places(
-        req.query, req.location, req.lat, req.lng, req.radius_km, req.limit
-    )
-    results: list[dict[str, Any]] = []
-
-    for place in places:
-        text, emails = await crawl_website_emails(place.get("website", ""))
-        enriched = await enrich_lead(place, text, emails, req.query)
-        lead = {
-            **place,
-            "email": enriched.emails[0] if enriched.emails else "",
-            "phone": place.get("phone") or (enriched.phones[0] if enriched.phones else ""),
-            "sub_niche": enriched.sub_niche,
-            "lead_score": enriched.lead_score,
-        }
-        if req.has_email_only and not lead["email"]:
-            continue
-        if req.has_phone_only and not lead["phone"]:
-            continue
-        if float(lead.get("rating") or 0) < req.min_rating:
-            continue
-
-        results.append({k: lead.get(k, "") for k in req.selected_fields if k in lead})
-
-    job_id = str(uuid.uuid4())
-    JOBS[job_id] = {
-        "job_id": job_id,
-        "center": {"lat": req.lat, "lng": req.lng, "radius_km": req.radius_km},
-        "columns": req.selected_fields,
-        "count": len(results),
-        "leads": results,
-    }
-    return JOBS[job_id]
-
-
-@app.get("/api/export/{job_id}")
-async def export_csv(job_id: str) -> StreamingResponse:
-    job = JOBS.get(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=job["columns"], extrasaction="ignore")
-    writer.writeheader()
-    writer.writerows(job["leads"])
-    buf.seek(0)
-    return StreamingResponse(
-        iter([buf.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="leads_{job_id[:8]}.csv"'},
-    )
+            "address": f"Near ({cell_1['lat']}, {cell_1['lng']})
