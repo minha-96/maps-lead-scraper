@@ -255,11 +255,27 @@
       }
 
       try {
-        const namePart = encodeURIComponent(q.split(",")[0].trim());
-        const omRes = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${namePart}&count=1&language=en&format=json`);
+        const parts = q.split(",").map((s) => s.trim()).filter(Boolean);
+        const cityName = parts[0] || q;
+        const regionTokens = parts.slice(1).join(" ").toLowerCase().split(/[\s,]+/).filter((t) => t.length > 1);
+
+        const omRes = await fetch(
+          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=10&language=en&format=json`
+        );
         if (omRes.ok) {
           const omData = await omRes.json();
-          const top = omData.results && omData.results[0];
+          const list = omData.results || [];
+          const top =
+            list.find((item) => {
+              const hay = `${item.name || ""} ${item.admin1 || ""} ${item.country || ""}`.toLowerCase();
+              return regionTokens.length > 0 && regionTokens.every((tok) => hay.includes(tok));
+            }) ||
+            list.find((item) => {
+              const hay = `${item.admin1 || ""} ${item.country || ""}`.toLowerCase();
+              return regionTokens.some((tok) => tok.length > 2 && hay.includes(tok));
+            }) ||
+            list[0];
+
           if (top) {
             const label = [top.name, top.admin1, top.country].filter(Boolean).join(", ") || q;
             applyMapLocation(top.latitude, top.longitude, label);
