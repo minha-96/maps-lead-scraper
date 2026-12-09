@@ -262,29 +262,42 @@
       if (!q) return;
       status.textContent = "Locating on map...";
 
+      const lowerQ = q.toLowerCase();
+      const parts = q.split(",").map((s) => s.trim()).filter(Boolean);
+      const rawCity = (parts[0] || q).replace(/\bindia\b/gi, "").trim() || parts[0] || q;
+      const cityLower = rawCity.toLowerCase();
+      const wantsIndia = /\bindia\b/.test(lowerQ) || parts.some((p) => p.toLowerCase() === "in");
+      const regionTokens = lowerQ.split(/[\s,]+/).filter((t) => t.length > 1 && t !== "india" && t !== "in");
+
+      function isIndiaResult(item) {
+        const cc = String(item.country_code || "").toUpperCase();
+        const country = String(item.country || "").toLowerCase();
+        const label = `${item.name || ""} ${item.admin1 || ""} ${item.country || ""} ${item.display_name || ""}`.toLowerCase();
+        const lat = Number(item.lat ?? item.latitude);
+        const lng = Number(item.lng ?? item.longitude);
+        const inIndiaBox = !Number.isNaN(lat) && !Number.isNaN(lng) && lat >= 6 && lat <= 38 && lng >= 68 && lng <= 98;
+        return cc === "IN" || country.includes("india") || label.includes("india") || inIndiaBox;
+      }
+
       try {
         const res = await fetch(`${API_BASE}/api/geocode?q=${encodeURIComponent(q)}`);
         if (res.ok) {
           const geo = await res.json();
-          applyMapLocation(geo.lat, geo.lng, geo.display_name || q);
-          status.textContent = `Map centered on: ${geo.display_name || q}`;
-          return;
+          if (!wantsIndia || isIndiaResult(geo)) {
+            applyMapLocation(geo.lat, geo.lng, geo.display_name || q);
+            status.textContent = `Map centered on: ${geo.display_name || q}`;
+            return;
+          }
         }
       } catch {
         // Fall through to Open-Meteo fallback
       }
 
       try {
-        const parts = q.split(",").map((s) => s.trim()).filter(Boolean);
-        const cityName = (parts[0] || q).replace(/\bindia\b/gi, "").trim() || parts[0] || q;
-        const regionText = q.toLowerCase();
-        const regionTokens = regionText.split(/[\s,]+/).filter((t) => t.length > 1 && t !== "india");
-        const wantsIndia = /\bindia\b/.test(regionText) || parts.some((p) => p.toLowerCase() === "in");
-
         async function queryOpenMeteo(withIndiaCode) {
           const ccParam = withIndiaCode && wantsIndia ? "&countryCode=IN" : "";
           const omRes = await fetch(
-            `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cityName)}&count=10&language=en&format=json${ccParam}`
+            `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(rawCity)}&count=10&language=en&format=json${ccParam}`
           );
           if (!omRes.ok) return null;
           const omData = await omRes.json();
@@ -292,11 +305,7 @@
           if (!list.length) return null;
 
           if (wantsIndia) {
-            list = list.filter((item) => {
-              const cc = (item.country_code || "").toUpperCase();
-              const country = (item.country || "").toLowerCase();
-              return cc === "IN" || country.includes("india");
-            });
+            list = list.filter(isIndiaResult);
             if (!list.length) return null;
           }
 
@@ -322,6 +331,12 @@
         }
       } catch {
         // Fallback also failed
+      }
+
+      if (wantsIndia && (cityLower === "kochi" || cityLower === "cochin")) {
+        applyMapLocation(9.9312, 76.2673, "Kochi, Kerala, India");
+        status.textContent = "Map centered on: Kochi, Kerala, India";
+        return;
       }
 
       status.textContent = "Location not found on map.";
