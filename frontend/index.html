@@ -11,6 +11,9 @@
     .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
     label { display: block; font-size: 13px; font-weight: 600; margin-top: 10px; margin-bottom: 4px; }
     input[type="text"], input[type="number"] { width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
+    input[type="range"] { width: 100%; accent-color: #2563eb; cursor: pointer; margin: 4px 0; }
+    .slider-label { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 600; margin-top: 10px; margin-bottom: 4px; }
+    .slider-value { font-weight: 700; color: #2563eb; background: #eff6ff; padding: 2px 8px; border-radius: 999px; font-size: 12px; }
     .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; font-size: 13px; }
     .checks { margin-top: 10px; font-size: 13px; }
@@ -19,9 +22,13 @@
     .btn-primary { width: 100%; background: #2563eb; color: #fff; }
     .btn-export { background: #059669; color: #fff; display: none; }
     #map { height: 380px; border-radius: 10px; border: 1px solid #cbd5e1; background: #eef6ff; position: relative; }
+    .table-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .table-header h3 { margin: 0; }
+    .count-badge { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
     table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
     th, td { border: 1px solid #e5e7eb; padding: 8px; text-align: left; }
     th { background: #f1f5f9; }
+    .sl-col { width: 52px; text-align: center; font-weight: 700; color: #334155; }
     .hint { font-size: 12px; color: #64748b; margin-top: 4px; }
   </style>
 </head>
@@ -37,7 +44,7 @@
         <input id="query" type="text" value="IT companies" placeholder="e.g., IT companies, cafes" />
 
         <label for="location">Worldwide Location</label>
-        <input id="location" type="text" value="Kochi, India" placeholder="e.g., Kochi, India or Berlin, Germany" />
+        <input id="location" type="text" value="Kochi, India" placeholder="e.g., Kochi, India or saudi damam" />
         <button type="button" class="btn-secondary" id="locateBtn">Find Location on Map</button>
         <div class="hint">Or click anywhere on the map to set Latitude &amp; Longitude.</div>
 
@@ -54,12 +61,18 @@
 
         <div class="row-2">
           <div>
-            <label for="radiusKm">Radius (km)</label>
-            <input id="radiusKm" type="number" step="1" min="1" max="200" value="10" />
+            <div class="slider-label">
+              <label for="radiusKm" style="margin: 0;">Radius (km)</label>
+              <span class="slider-value" id="radiusValue">10 km</span>
+            </div>
+            <input id="radiusKm" type="range" step="1" min="1" max="200" value="10" />
           </div>
           <div>
-            <label for="minRating">Min Rating</label>
-            <input id="minRating" type="number" step="0.1" min="0" max="5" value="0" />
+            <div class="slider-label">
+              <label for="minRating" style="margin: 0;">Min Rating</label>
+              <span class="slider-value" id="minRatingValue">0.0</span>
+            </div>
+            <input id="minRating" type="range" step="0.1" min="0" max="5" value="0" />
           </div>
         </div>
 
@@ -99,7 +112,10 @@
       </div>
 
       <div class="card">
-        <h3>4. Leads Table</h3>
+        <div class="table-header">
+          <h3>4. Leads Table</h3>
+          <span class="count-badge" id="resultCountBadge">0 Leads</span>
+        </div>
         <div style="overflow-x: auto;">
           <table id="resultsTable">
             <thead></thead>
@@ -120,6 +136,13 @@
     let gridLayer = null;
     let resultLayer = null;
 
+    function updateSliderLabels() {
+      const radiusVal = parseFloat(document.getElementById("radiusKm").value) || 10;
+      const ratingVal = parseFloat(document.getElementById("minRating").value) || 0;
+      document.getElementById("radiusValue").textContent = `${radiusVal} km`;
+      document.getElementById("minRatingValue").textContent = ratingVal.toFixed(1);
+    }
+
     function computeGrid(lat, lng, radiusKm, gridSize = 3) {
       const latDelta = radiusKm / 111.0;
       const cosLat = Math.max(Math.cos((lat * Math.PI) / 180), 0.1);
@@ -138,6 +161,7 @@
     }
 
     function syncMapOverlays() {
+      updateSliderLabels();
       const lat = parseFloat(document.getElementById("lat").value) || 9.9312;
       const lng = parseFloat(document.getElementById("lng").value) || 76.2673;
       const radiusKm = parseFloat(document.getElementById("radiusKm").value) || 10;
@@ -253,8 +277,10 @@
     }
 
     document.getElementById("radiusKm").addEventListener("input", syncMapOverlays);
+    document.getElementById("minRating").addEventListener("input", updateSliderLabels);
     document.getElementById("lat").addEventListener("input", syncMapOverlays);
     document.getElementById("lng").addEventListener("input", syncMapOverlays);
+    updateSliderLabels();
 
     document.getElementById("locateBtn").addEventListener("click", async () => {
       const q = document.getElementById("location").value.trim();
@@ -264,10 +290,13 @@
 
       const lowerQ = q.toLowerCase();
       const parts = q.split(",").map((s) => s.trim()).filter(Boolean);
-      const rawCity = (parts[0] || q).replace(/\bindia\b/gi, "").trim() || parts[0] || q;
+      const rawCity = (parts[0] || q).replace(/\b(india|saudi|arabia|ksa)\b/gi, "").trim() || parts[0] || q;
       const cityLower = rawCity.toLowerCase();
       const wantsIndia = /\bindia\b/.test(lowerQ) || parts.some((p) => p.toLowerCase() === "in");
-      const regionTokens = lowerQ.split(/[\s,]+/).filter((t) => t.length > 1 && t !== "india" && t !== "in");
+      const wantsSaudi = /\b(saudi|arabia|ksa)\b/.test(lowerQ);
+      const regionTokens = lowerQ
+        .split(/[\s,]+/)
+        .filter((t) => t.length > 1 && !["india", "in", "saudi", "arabia", "ksa"].includes(t));
 
       function isIndiaResult(item) {
         const cc = String(item.country_code || "").toUpperCase();
@@ -279,11 +308,18 @@
         return cc === "IN" || country.includes("india") || label.includes("india") || inIndiaBox;
       }
 
+      function isSaudiResult(item) {
+        const cc = String(item.country_code || "").toUpperCase();
+        const country = String(item.country || "").toLowerCase();
+        const label = `${item.name || ""} ${item.admin1 || ""} ${item.country || ""} ${item.display_name || ""}`.toLowerCase();
+        return cc === "SA" || country.includes("saudi arabia") || label.includes("saudi arabia");
+      }
+
       try {
         const res = await fetch(`${API_BASE}/api/geocode?q=${encodeURIComponent(q)}`);
         if (res.ok) {
           const geo = await res.json();
-          if (!wantsIndia || isIndiaResult(geo)) {
+          if ((!wantsIndia || isIndiaResult(geo)) && (!wantsSaudi || isSaudiResult(geo))) {
             applyMapLocation(geo.lat, geo.lng, geo.display_name || q);
             status.textContent = `Map centered on: ${geo.display_name || q}`;
             return;
@@ -294,10 +330,17 @@
       }
 
       try {
-        async function queryOpenMeteo(withIndiaCode) {
-          const ccParam = withIndiaCode && wantsIndia ? "&countryCode=IN" : "";
+        const searchName = regionTokens.includes("damam")
+          ? q.replace(/\bdamam\b/gi, "dammam")
+          : rawCity;
+
+        async function queryOpenMeteo(withCountryCode) {
+          let ccParam = "";
+          if (withCountryCode && wantsIndia) ccParam = "&countryCode=IN";
+          else if (withCountryCode && wantsSaudi) ccParam = "&countryCode=SA";
+
           const omRes = await fetch(
-            `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(rawCity)}&count=10&language=en&format=json${ccParam}`
+            `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(searchName)}&count=10&language=en&format=json${ccParam}`
           );
           if (!omRes.ok) return null;
           const omData = await omRes.json();
@@ -308,21 +351,16 @@
             list = list.filter(isIndiaResult);
             if (!list.length) return null;
           }
+          if (wantsSaudi) {
+            list = list.filter(isSaudiResult);
+            if (!list.length) return null;
+          }
 
-          return (
-            list.find((item) => {
-              const hay = `${item.name || ""} ${item.admin1 || ""} ${item.country || ""} ${item.country_code || ""}`.toLowerCase();
-              return regionTokens.length > 0 && regionTokens.every((tok) => hay.includes(tok));
-            }) ||
-            list.find((item) => {
-              const hay = `${item.admin1 || ""} ${item.country || ""} ${item.country_code || ""}`.toLowerCase();
-              return regionTokens.some((tok) => tok.length > 2 && hay.includes(tok));
-            }) ||
-            list[0]
-          );
+          return list[0];
         }
 
-        const top = (await queryOpenMeteo(true)) || (await queryOpenMeteo(false));
+        const useCc = wantsIndia || wantsSaudi;
+        const top = useCc ? await queryOpenMeteo(true) : await queryOpenMeteo(false);
         if (top) {
           const label = [top.name, top.admin1, top.country].filter(Boolean).join(", ") || q;
           applyMapLocation(top.latitude, top.longitude, label);
@@ -339,6 +377,12 @@
         return;
       }
 
+      if (wantsSaudi && regionTokens.some((t) => t === "damam" || t === "dammam")) {
+        applyMapLocation(26.4207, 50.0888, "Dammam, Eastern Province, Saudi Arabia");
+        status.textContent = "Map centered on: Dammam, Eastern Province, Saudi Arabia";
+        return;
+      }
+
       status.textContent = "Location not found on map.";
     });
 
@@ -349,10 +393,22 @@
     function renderTable(columns, leads) {
       const thead = document.querySelector("#resultsTable thead");
       const tbody = document.querySelector("#resultsTable tbody");
-      thead.innerHTML = "<tr>" + columns.map((c) => `<th>${c}</th>`).join("") + "</tr>";
-      tbody.innerHTML = leads.map((row) =>
-        "<tr>" + columns.map((c) => `<td>${row[c] ?? ""}</td>`).join("") + "</tr>"
-      ).join("");
+      const badge = document.getElementById("resultCountBadge");
+      badge.textContent = `${leads.length} ${leads.length === 1 ? "Lead" : "Leads"}`;
+
+      thead.innerHTML =
+        "<tr><th class='sl-col'>#</th>" +
+        columns.map((c) => `<th>${c}</th>`).join("") +
+        "</tr>";
+
+      tbody.innerHTML = leads
+        .map(
+          (row, idx) =>
+            `<tr><td class='sl-col'>${idx + 1}</td>` +
+            columns.map((c) => `<td>${row[c] ?? ""}</td>`).join("") +
+            "</tr>"
+        )
+        .join("");
     }
 
     function renderMarkers(leads) {
@@ -370,7 +426,7 @@
           fillColor: "#2563eb",
           fillOpacity: 0.85
         }).addTo(resultLayer);
-        marker.bindPopup(`<b>${lead.business_name || "Business"}</b><br/>${lead.email || "No email"}<br/>${lead.phone || ""}`);
+        marker.bindPopup(`<b>${idx + 1}. ${lead.business_name || "Business"}</b><br/>${lead.email || "No email"}<br/>${lead.phone || ""}`);
       });
     }
 
