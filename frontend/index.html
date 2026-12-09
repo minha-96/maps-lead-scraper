@@ -276,9 +276,9 @@
 
       try {
         const parts = q.split(",").map((s) => s.trim()).filter(Boolean);
-        const cityName = parts[0] || q;
-        const regionText = parts.slice(1).join(" ").toLowerCase();
-        const regionTokens = regionText.split(/[\s,]+/).filter((t) => t.length > 1);
+        const cityName = (parts[0] || q).replace(/\bindia\b/gi, "").trim() || parts[0] || q;
+        const regionText = q.toLowerCase();
+        const regionTokens = regionText.split(/[\s,]+/).filter((t) => t.length > 1 && t !== "india");
         const wantsIndia = /\bindia\b/.test(regionText) || parts.some((p) => p.toLowerCase() === "in");
 
         async function queryOpenMeteo(withIndiaCode) {
@@ -288,8 +288,17 @@
           );
           if (!omRes.ok) return null;
           const omData = await omRes.json();
-          const list = omData.results || [];
+          let list = omData.results || [];
           if (!list.length) return null;
+
+          if (wantsIndia) {
+            list = list.filter((item) => {
+              const cc = (item.country_code || "").toUpperCase();
+              const country = (item.country || "").toLowerCase();
+              return cc === "IN" || country.includes("india");
+            });
+            if (!list.length) return null;
+          }
 
           return (
             list.find((item) => {
