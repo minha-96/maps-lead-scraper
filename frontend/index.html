@@ -157,6 +157,21 @@
       });
     }
 
+    function applyMapLocation(lat, lng, displayName, zoom = 11) {
+      const numLat = Number(lat);
+      const numLng = Number(lng);
+      if (Number.isNaN(numLat) || Number.isNaN(numLng)) return;
+      document.getElementById("lat").value = numLat.toFixed(4);
+      document.getElementById("lng").value = numLng.toFixed(4);
+      if (displayName) {
+        document.getElementById("location").value = displayName;
+      }
+      if (leafletMap) {
+        leafletMap.setView([numLat, numLng], zoom);
+      }
+      syncMapOverlays();
+    }
+
     async function reverseGeocodePin(lat, lng) {
       const locInput = document.getElementById("location");
       const status = document.getElementById("status");
@@ -175,7 +190,7 @@
           }
         }
       } catch {
-        // Fallback to Nominatim if backend geocode doesn't support reverse lookup
+        // Fallback to Nominatim if backend geocode fails
       }
 
       try {
@@ -226,26 +241,37 @@
       const status = document.getElementById("status");
       if (!q) return;
       status.textContent = "Locating on map...";
+
       try {
         const res = await fetch(`${API_BASE}/api/geocode?q=${encodeURIComponent(q)}`);
-        if (!res.ok) {
-          status.textContent = "Location not found on map.";
+        if (res.ok) {
+          const geo = await res.json();
+          applyMapLocation(geo.lat, geo.lng, geo.display_name || q);
+          status.textContent = `Map centered on: ${geo.display_name || q}`;
           return;
         }
-        const geo = await res.json();
-        document.getElementById("lat").value = Number(geo.lat).toFixed(4);
-        document.getElementById("lng").value = Number(geo.lng).toFixed(4);
-        if (geo.display_name) {
-          document.getElementById("location").value = geo.display_name;
-        }
-        if (leafletMap) {
-          leafletMap.setView([geo.lat, geo.lng], 11);
-        }
-        syncMapOverlays();
-        status.textContent = `Map centered on: ${geo.display_name}`;
       } catch {
-        status.textContent = "Could not reach /api/geocode.";
+        // Fall through to Open-Meteo fallback
       }
+
+      try {
+        const namePart = encodeURIComponent(q.split(",")[0].trim());
+        const omRes = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${namePart}&count=1&language=en&format=json`);
+        if (omRes.ok) {
+          const omData = await omRes.json();
+          const top = omData.results && omData.results[0];
+          if (top) {
+            const label = [top.name, top.admin1, top.country].filter(Boolean).join(", ") || q;
+            applyMapLocation(top.latitude, top.longitude, label);
+            status.textContent = `Map centered on: ${label}`;
+            return;
+          }
+        }
+      } catch {
+        // Fallback also failed
+      }
+
+      status.textContent = "Location not found on map.";
     });
 
     function getSelectedFields() {
@@ -307,12 +333,19 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload)
         });
+        if (!res.ok) {
+          status.textContent = `Scrape request failed with status ${res.status}.`;
+          return;
+        }
         const data = await res.json();
         currentJobId = data.job_id;
         renderTable(data.columns || payload.selected_fields, data.leads || []);
         renderMarkers(data.leads || []);
-        document.getElementById("exportBtn").style.display = "inline-block";
-        status.textContent = `Found ${data.count} leads (Job ID: ${data.job_id.slice(0, 8)}...)`;
+        if (currentJobId) {
+          document.getElementById("exportBtn").style.display = "inline-block";
+        }
+        const jobShort = currentJobId ? `${currentJobId.slice(0, 8)}...` : "done";
+        status.textContent = `Found ${data.count ?? 0} leads (Job ID: ${jobShort})`;
       } catch {
         status.textContent = "Error connecting to Render backend. Please try again shortly.";
       }
