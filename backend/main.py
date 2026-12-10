@@ -1,3 +1,4 @@
+@'
 import csv
 import io
 import math
@@ -35,8 +36,9 @@ JOBS: dict[str, dict[str, Any]] = {}
 EMAIL_REGEX = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 
 OVERPASS_ENDPOINTS = [
-    "https://overpass-api.de/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.openstreetmap.ru/api/interpreter",
 ]
 
 OSM_TAG_MAP: dict[str, str] = {
@@ -134,7 +136,7 @@ def expected_country_keywords(location: str) -> list[str]:
     return [parts[-1]] if parts else []
 
 
-def build_map_grid(lat: float, lng: float, radius_km: float, grid_size: int = 3) -> list[dict[str, float]]:
+def build_map_grid(lat: float, lng: float, radius_km: float, grid_size: int = 2) -> list[dict[str, float]]:
     lat_delta = radius_km / 111.0
     cos_lat = max(math.cos(math.radians(lat)), 0.1)
     lng_delta = radius_km / (111.0 * cos_lat)
@@ -182,7 +184,7 @@ def build_overpass_filter(query: str) -> str:
 async def geocode_location(q: str) -> dict[str, Any]:
     cleaned_q = re.sub(r"\bdamam\b", "Dammam", q or "", flags=re.IGNORECASE)
     headers = {"User-Agent": "WorldwideLeadScraper/1.0"}
-    async with httpx.AsyncClient(timeout=8.0, headers=headers) as http:
+    async with httpx.AsyncClient(timeout=10.0, headers=headers) as http:
         res = await http.get(
             "https://nominatim.openstreetmap.org/search",
             params={"q": cleaned_q, "format": "json", "limit": 1},
@@ -199,24 +201,105 @@ async def geocode_location(q: str) -> dict[str, Any]:
 
 
 async def _run_overpass_query(overpass_ql: str) -> list[dict[str, Any]]:
-    async with httpx.AsyncClient(timeout=30.0) as http_client:
+    async with httpx.AsyncClient(timeout=25.0) as http_client:
         for endpoint in OVERPASS_ENDPOINTS:
             try:
                 resp = await http_client.post(
                     endpoint,
                     data={"data": overpass_ql},
-                    headers={"User-Agent": "WorldwideMapsLeadScraper/1.0"},
+                    headers={
+                        "User-Agent": "WorldwideMapsLeadScraper/1.0 (contact@example.com)",
+                        "Accept": "application/json",
+                    },
                 )
-                print(f"[Overpass] {endpoint} -> HTTP {resp.status_code}")
-                if resp.status_code == 200:
+                body_text = (resp.text or "").strip()
+                print(f"[Overpass] {endpoint} -> HTTP {resp.status_code}, len={len(body_text)}")
+                if resp.status_code == 200 and body_text.startswith("{"):
                     elements = resp.json().get("elements", [])
                     print(f"[Overpass] Elements returned: {len(elements)}")
                     if elements:
                         return elements
+                elif resp.status_code == 200:
+                    print(f"[Overpass] Non-JSON 200 body preview: {body_text[:120]!r}")
             except Exception as exc:
                 print(f"[Overpass] Error on {endpoint}: {exc}")
                 continue
     return []
+
+
+async def _nominatim_fallback_places(
+    query: str,
+    location: str,
+    lat: float,
+    lng: float,
+    radius_km: float,
+    limit: int,
+    default_country: str,
+    grid_cells_count: int,
+) -> list[dict[str, Any]]:
+    search_q = f"{query} in {location}".strip() if location else query
+    headers = {"User-Agent": "WorldwideMapsLeadScraper/1.0 (contact@example.com)"}
+    try:
+        async with httpx.AsyncClient(timeout=12.0, headers=headers) as http_client:
+            resp = await http_client.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={
+                    "q": search_q,
+                    "format": "jsonv2",
+                    "addressdetails": 1,
+                    "limit": min(max(limit, 10), 40),
+                },
+            )
+            print(f"[Nominatim Fallback] '{search_q}' -> HTTP {resp.status_code}")
+            if resp.status_code != 200:
+                return []
+            items = resp.json()
+    except Exception as exc:
+        print(f"[Nominatim Fallback] Error: {exc}")
+        return []
+
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for idx, item in enumerate(items):
+        name = (item.get("name") or (item.get("display_name") or "").split(",")[0]).strip()
+        if not name:
+            continue
+        el_lat = float(item["lat"])
+        el_lng = float(item["lon"])
+        if haversine_km(lat, lng, el_lat, el_lng) > radius_km:
+            continue
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+
+        addr_obj = item.get("address") or {}
+        country = addr_obj.get("country") or default_country
+        address = item.get("display_name") or location
+        out.append(
+            {
+                "place_id": f"nom_{item.get('place_id', idx + 1)}",
+                "business_name": name,
+                "category": query,
+                "sub_niche": item.get("type") or query,
+                "email": "",
+                "phone": "",
+                "website": "",
+                "address": address,
+                "country": country,
+                "latitude": round(el_lat, 6),
+                "longitude": round(el_lng, 6),
+                "maps_url": f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}",
+                "rating": 0.0,
+                "location_searched": location,
+                "grid_cells_count": grid_cells_count,
+            }
+        )
+        if len(out) >= limit:
+            break
+
+    print(f"[Nominatim Fallback] Leads kept: {len(out)}")
+    return out
 
 
 async def fetch_maps_places(
@@ -227,8 +310,8 @@ async def fetch_maps_places(
     radius_km: float,
     limit: int,
 ) -> list[dict[str, Any]]:
-    grid_cells = build_map_grid(lat, lng, min(radius_km, 25.0), grid_size=3)
-    cell_radius_m = int(min(max((radius_km / 2.0) * 1000, 2500.0), 35000.0))
+    grid_cells = build_map_grid(lat, lng, min(radius_km, 20.0), grid_size=2)
+    cell_radius_m = int(min(max(radius_km * 1000 * 0.65, 3000.0), 30000.0))
     filter_template = build_overpass_filter(query)
 
     union_clauses = "\n      ".join(
@@ -236,28 +319,24 @@ async def fetch_maps_places(
         for cell in grid_cells
     )
     overpass_ql = f"""
-    [out:json][timeout:25];
+    [out:json][timeout:20];
     (
       {union_clauses}
     );
-    out center 250;
+    out center 150;
     """
 
     elements = await _run_overpass_query(overpass_ql)
 
     if not elements:
-        fallback_clauses = "\n      ".join(
-            f'nwr["name"](around:{cell_radius_m},{cell["lat"]},{cell["lng"]});'
-            for cell in grid_cells[:5]
-        )
         fallback_ql = f"""
-        [out:json][timeout:25];
+        [out:json][timeout:20];
         (
-          {fallback_clauses}
+          nwr["name"](around:{cell_radius_m},{lat},{lng});
         );
-        out center 150;
+        out center 100;
         """
-        print("[Overpass] Primary query empty, running broad named-POI fallback...")
+        print("[Overpass] Primary query empty/failed, running single-center named-POI fallback...")
         elements = await _run_overpass_query(fallback_ql)
 
     expected_countries = expected_country_keywords(location)
@@ -351,6 +430,18 @@ async def fetch_maps_places(
 
         if len(results) >= limit:
             break
+
+    if not results:
+        results = await _nominatim_fallback_places(
+            query=query,
+            location=location,
+            lat=lat,
+            lng=lng,
+            radius_km=radius_km,
+            limit=limit,
+            default_country=default_country,
+            grid_cells_count=len(grid_cells),
+        )
 
     print(f"[Overpass] Final filtered leads: {len(results)}")
     return results
@@ -472,3 +563,4 @@ async def export_csv(job_id: str) -> StreamingResponse:
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="leads_{job_id[:8]}.csv"'},
     )
+'@ | Set-Content -Path "backend\main.py" -Encoding utf8 ; git add backend/main.py ; git commit -m "Handle empty Overpass responses and add Nominatim fallback" ; git push
