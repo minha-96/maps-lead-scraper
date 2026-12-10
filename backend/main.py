@@ -156,7 +156,13 @@ def build_map_grid(lat: float, lng: float, radius_km: float, grid_size: int = 3)
 def build_overpass_filter(query: str) -> str:
     q_clean = re.sub(r"\s+", " ", (query or "").strip().lower())
     if q_clean in OSM_TAG_MAP:
-        return f"nwr{OSM_TAG_MAP[q_clean]}(around:{{radius}},{{lat}},{{lng}});"
+        tag_part = OSM_TAG_MAP[q_clean]
+        if any(w in q_clean for w in ("it", "company", "companies", "software")):
+            return (
+                f'nwr{tag_part}(around:{{radius}},{{lat}},{{lng}});'
+                f'nwr["name"~"(it|tech|infotech|software|digital|systems|solutions)",i](around:{{radius}},{{lat}},{{lng}});'
+            )
+        return f"nwr{tag_part}(around:{{radius}},{{lat}},{{lng}});"
 
     for key, tag_expr in OSM_TAG_MAP.items():
         if key in q_clean.split():
@@ -165,6 +171,7 @@ def build_overpass_filter(query: str) -> str:
     safe_kw = re.escape(q_clean)
     return (
         f'nwr["name"~"{safe_kw}",i](around:{{radius}},{{lat}},{{lng}});'
+        f'nwr["name:en"~"{safe_kw}",i](around:{{radius}},{{lat}},{{lng}});'
         f'nwr["office"~"{safe_kw}",i](around:{{radius}},{{lat}},{{lng}});'
         f'nwr["shop"~"{safe_kw}",i](around:{{radius}},{{lat}},{{lng}});'
         f'nwr["amenity"~"{safe_kw}",i](around:{{radius}},{{lat}},{{lng}});'
@@ -191,6 +198,27 @@ async def geocode_location(q: str) -> dict[str, Any]:
     }
 
 
+async def _run_overpass_query(overpass_ql: str) -> list[dict[str, Any]]:
+    async with httpx.AsyncClient(timeout=30.0) as http_client:
+        for endpoint in OVERPASS_ENDPOINTS:
+            try:
+                resp = await http_client.post(
+                    endpoint,
+                    data={"data": overpass_ql},
+                    headers={"User-Agent": "WorldwideMapsLeadScraper/1.0"},
+                )
+                print(f"[Overpass] {endpoint} -> HTTP {resp.status_code}")
+                if resp.status_code == 200:
+                    elements = resp.json().get("elements", [])
+                    print(f"[Overpass] Elements returned: {len(elements)}")
+                    if elements:
+                        return elements
+            except Exception as exc:
+                print(f"[Overpass] Error on {endpoint}: {exc}")
+                continue
+    return []
+
+
 async def fetch_maps_places(
     query: str,
     location: str,
@@ -200,7 +228,7 @@ async def fetch_maps_places(
     limit: int,
 ) -> list[dict[str, Any]]:
     grid_cells = build_map_grid(lat, lng, min(radius_km, 25.0), grid_size=3)
-    cell_radius_m = int(min(max((radius_km / 2.0) * 1000, 1500.0), 35000.0))
+    cell_radius_m = int(min(max((radius_km / 2.0) * 1000, 2500.0), 35000.0))
     filter_template = build_overpass_filter(query)
 
     union_clauses = "\n      ".join(
@@ -215,21 +243,22 @@ async def fetch_maps_places(
     out center 250;
     """
 
-    elements: list[dict[str, Any]] = []
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        for endpoint in OVERPASS_ENDPOINTS:
-            try:
-                resp = await client.post(
-                    endpoint,
-                    data={"data": overpass_ql},
-                    headers={"User-Agent": "WorldwideMapsLeadScraper/1.0"},
-                )
-                if resp.status_code == 200:
-                    elements = resp.json().get("elements", [])
-                    if elements:
-                        break
-            except Exception:
-                continue
+    elements = await _run_overpass_query(overpass_ql)
+
+    if not elements:
+        fallback_clauses = "\n      ".join(
+            f'nwr["name"](around:{cell_radius_m},{cell["lat"]},{cell["lng"]});'
+            for cell in grid_cells[:5]
+        )
+        fallback_ql = f"""
+        [out:json][timeout:25];
+        (
+          {fallback_clauses}
+        );
+        out center 150;
+        """
+        print("[Overpass] Primary query empty, running broad named-POI fallback...")
+        elements = await _run_overpass_query(fallback_ql)
 
     expected_countries = expected_country_keywords(location)
     loc_parts = [p.strip() for p in (location or "").split(",") if p.strip()]
@@ -323,6 +352,7 @@ async def fetch_maps_places(
         if len(results) >= limit:
             break
 
+    print(f"[Overpass] Final filtered leads: {len(results)}")
     return results
 
 
