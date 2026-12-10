@@ -238,9 +238,16 @@ async def _photon_fallback_places(
 ) -> list[dict[str, Any]]:
     q_lower = (query or "").strip().lower()
     city_part = (location or "").split(",")[0].strip()
-    search_q = f"{query} {city_part}".strip() if city_part else query
 
-    cafe_tokens = ("cafe", "coffee", "espresso", "bakery", "tea", "مقهى", "كافيه", "قهوة")
+    queries_to_try: list[str] = []
+    if query and city_part:
+        queries_to_try.append(f"{query} {city_part}".strip())
+    if query and query.strip() not in queries_to_try:
+        queries_to_try.append(query.strip())
+    if city_part and city_part not in queries_to_try:
+        queries_to_try.append(city_part)
+
+    cafe_tokens = ("cafe", "coffee", "espresso", "bakery", "tea", "bistro", "roastery", "مقهى", "كافيه", "قهوة")
     is_cafe_query = any(k in q_lower for k in ("cafe", "coffee"))
     skip_types = {"city", "state", "country", "district", "suburb", "neighbourhood", "administrative"}
 
@@ -248,24 +255,99 @@ async def _photon_fallback_places(
         "User-Agent": "WorldwideMapsLeadScraper/1.0 (minha@example.com)",
         "Accept": "application/json",
     }
-    try:
-        async with httpx.AsyncClient(timeout=12.0, headers=headers, follow_redirects=True) as http_client:
-            resp = await http_client.get(
-                "https://photon.komoot.io/api/",
-                params={
-                    "q": search_q,
-                    "lat": lat,
-                    "lon": lng,
-                    "limit": 50,
-                },
-            )
-            print(f"[Photon Fallback] '{search_q}' -> HTTP {resp.status_code}")
-            if resp.status_code != 200:
-                return []
-            features = (resp.json() or {}).get("features") or []
-    except Exception as exc:
-        print(f"[Photon Fallback] Error: {exc}")
-        return []
+
+    features: list[dict[str, Any]] = []
+    async with httpx.AsyncClient(timeout=12.0, headers=headers, follow_redirects=True) as http_client:
+        for search_q in queries_to_try:
+            try:
+                resp = await http_client.get(
+                    "https://photon.komoot.io/api/",
+                    params={
+                        "q": search_q,
+                        "lat": lat,
+                        "lon": lng,
+                        "limit": 50,
+                    },
+                )
+                print(f"[Photon Fallback] '{search_q}' -> HTTP {resp.status_code}")
+                if resp.status_code == 200:
+                    got = (resp.json() or {}).get("features") or []
+                    if got:
+                        features = got
+                        break
+            except Exception as exc:
+                print(f"[Photon Fallback] Error on '{search_q}': {exc}")
+
+    strict_matches: list[dict[str, Any]] = []
+    relaxed_matches: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    for idx, feat in enumerate(features):
+        props = feat.get("properties") or {}
+        geom = feat.get("geometry") or {}
+        coords = geom.get("coordinates") or []
+        if len(coords) < 2:
+            continue
+        el_lng = float(coords[0])
+        el_lat = float(coords[1])
+
+        name = (props.get("name") or "").strip()
+        if not name:
+            continue
+        if haversine_km(lat, lng, el_lat, el_lng) > radius_km:
+            continue
+
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+
+        osm_val = str(props.get("osm_value") or "").lower()
+        osm_key = str(props.get("osm_key") or "").lower()
+        ptype = str(props.get("type") or "").lower()
+        combined_meta = f"{name.lower()} {osm_val} {osm_key} {ptype}"
+
+        addr_parts = [
+            props.get("street"),
+            props.get("city") or props.get("district") or props.get("state"),
+            props.get("country") or default_country,
+        ]
+        address = ", ".join(p.strip() for p in addr_parts if p and str(p).strip()) or location
+        country = (props.get("country") or default_country or "").strip()
+
+        row = {
+            "place_id": f"pho_{props.get('osm_id', idx + 1)}",
+            "business_name": name,
+            "category": query,
+            "sub_niche": props.get("osm_value") or props.get("type") or query,
+            "email": "",
+            "phone": "",
+            "website": "",
+            "address": address,
+            "country": country,
+            "latitude": round(el_lat, 6),
+            "longitude": round(el_lng, 6),
+            "maps_url": f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}",
+            "rating": 0.0,
+            "location_searched": location,
+            "grid_cells_count": grid_cells_count,
+        }
+
+        if is_cafe_query:
+            if any(tok in combined_meta for tok in cafe_tokens):
+                strict_matches.append(row)
+            elif ptype not in skip_types and osm_val not in skip_types:
+                relaxed_matches.append(row)
+        else:
+            if not q_lower or q_lower in combined_meta:
+                strict_matches.append(row)
+            elif ptype not in skip_types and osm_val not in skip_types:
+                relaxed_matches.append(row)
+
+    chosen = strict_matches if strict_matches else relaxed_matches
+    out = chosen[:limit]
+    print(f"[Photon Fallback] Strict={len(strict_matches)}, Relaxed={len(relaxed_matches)}, Kept={len(out)}")
+    return out
 
     strict_matches: list[dict[str, Any]] = []
     relaxed_matches: list[dict[str, Any]] = []
