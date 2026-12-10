@@ -236,7 +236,13 @@ async def _photon_fallback_places(
     default_country: str,
     grid_cells_count: int,
 ) -> list[dict[str, Any]]:
-    search_q = f"{query} {location}".strip() if location else query
+    q_lower = (query or "").strip().lower()
+    city_part = (location or "").split(",")[0].strip()
+    search_q = f"{query} {city_part}".strip() if city_part else query
+
+    cafe_tokens = ("cafe", "coffee", "espresso", "bakery", "tea", "مقهى", "كافيه", "قهوة")
+    is_cafe_query = any(k in q_lower for k in ("cafe", "coffee"))
+
     headers = {
         "User-Agent": "WorldwideMapsLeadScraper/1.0 (minha@example.com)",
         "Accept": "application/json",
@@ -249,14 +255,13 @@ async def _photon_fallback_places(
                     "q": search_q,
                     "lat": lat,
                     "lon": lng,
-                    "limit": min(max(limit * 2, 15), 50),
+                    "limit": 50,
                 },
             )
             print(f"[Photon Fallback] '{search_q}' -> HTTP {resp.status_code}")
             if resp.status_code != 200:
                 return []
-            payload = resp.json()
-            features = payload.get("features") or []
+            features = (resp.json() or {}).get("features") or []
     except Exception as exc:
         print(f"[Photon Fallback] Error: {exc}")
         return []
@@ -276,6 +281,19 @@ async def _photon_fallback_places(
         if not name:
             continue
         if haversine_km(lat, lng, el_lat, el_lng) > radius_km:
+            continue
+
+        osm_val = str(props.get("osm_value") or "").lower()
+        osm_key = str(props.get("osm_key") or "").lower()
+        ptype = str(props.get("type") or "").lower()
+        combined_meta = f"{name.lower()} {osm_val} {osm_key} {ptype}"
+
+        if is_cafe_query:
+            if ptype in ("city", "state", "country", "district", "suburb", "neighbourhood"):
+                continue
+            if not any(tok in combined_meta for tok in cafe_tokens):
+                continue
+        elif q_lower and q_lower not in combined_meta:
             continue
 
         key = name.lower()
