@@ -226,6 +226,97 @@ async def _run_overpass_query(overpass_ql: str) -> list[dict[str, Any]]:
     return []
 
 
+async def _photon_fallback_places(
+    query: str,
+    location: str,
+    lat: float,
+    lng: float,
+    radius_km: float,
+    limit: int,
+    default_country: str,
+    grid_cells_count: int,
+) -> list[dict[str, Any]]:
+    search_q = f"{query} {location}".strip() if location else query
+    headers = {
+        "User-Agent": "WorldwideMapsLeadScraper/1.0 (minha@example.com)",
+        "Accept": "application/json",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=12.0, headers=headers, follow_redirects=True) as http_client:
+            resp = await http_client.get(
+                "https://photon.komoot.io/api/",
+                params={
+                    "q": search_q,
+                    "lat": lat,
+                    "lon": lng,
+                    "limit": min(max(limit * 2, 15), 50),
+                },
+            )
+            print(f"[Photon Fallback] '{search_q}' -> HTTP {resp.status_code}")
+            if resp.status_code != 200:
+                return []
+            payload = resp.json()
+            features = payload.get("features") or []
+    except Exception as exc:
+        print(f"[Photon Fallback] Error: {exc}")
+        return []
+
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for idx, feat in enumerate(features):
+        props = feat.get("properties") or {}
+        geom = feat.get("geometry") or {}
+        coords = geom.get("coordinates") or []
+        if len(coords) < 2:
+            continue
+        el_lng = float(coords[0])
+        el_lat = float(coords[1])
+
+        name = (props.get("name") or "").strip()
+        if not name:
+            continue
+        if haversine_km(lat, lng, el_lat, el_lng) > radius_km:
+            continue
+
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+
+        addr_parts = [
+            props.get("street"),
+            props.get("city") or props.get("district") or props.get("state"),
+            props.get("country") or default_country,
+        ]
+        address = ", ".join(p.strip() for p in addr_parts if p and str(p).strip()) or location
+        country = (props.get("country") or default_country or "").strip()
+
+        out.append(
+            {
+                "place_id": f"pho_{props.get('osm_id', idx + 1)}",
+                "business_name": name,
+                "category": query,
+                "sub_niche": props.get("osm_value") or props.get("type") or query,
+                "email": "",
+                "phone": "",
+                "website": "",
+                "address": address,
+                "country": country,
+                "latitude": round(el_lat, 6),
+                "longitude": round(el_lng, 6),
+                "maps_url": f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}",
+                "rating": 0.0,
+                "location_searched": location,
+                "grid_cells_count": grid_cells_count,
+            }
+        )
+        if len(out) >= limit:
+            break
+
+    print(f"[Photon Fallback] Leads kept: {len(out)}")
+    return out
+
+
 async def _nominatim_fallback_places(
     query: str,
     location: str,
@@ -236,26 +327,37 @@ async def _nominatim_fallback_places(
     default_country: str,
     grid_cells_count: int,
 ) -> list[dict[str, Any]]:
-    search_q = f"{query} in {location}".strip() if location else query
-    headers = {"User-Agent": "WorldwideMapsLeadScraper/1.0 (contact@example.com)"}
-    try:
-        async with httpx.AsyncClient(timeout=12.0, headers=headers) as http_client:
-            resp = await http_client.get(
-                "https://nominatim.openstreetmap.org/search",
-                params={
-                    "q": search_q,
-                    "format": "jsonv2",
-                    "addressdetails": 1,
-                    "limit": min(max(limit, 10), 40),
-                },
-            )
-            print(f"[Nominatim Fallback] '{search_q}' -> HTTP {resp.status_code}")
-            if resp.status_code != 200:
-                return []
-            items = resp.json()
-    except Exception as exc:
-        print(f"[Nominatim Fallback] Error: {exc}")
-        return []
+    city_part = (location or "").split(",")[0].strip()
+    queries_to_try = [f"{query} in {city_part}".strip() if city_part else query]
+    if location and f"{query} in {location}".strip() not in queries_to_try:
+        queries_to_try.append(f"{query} in {location}".strip())
+
+    headers = {
+        "User-Agent": "WorldwideMapsLeadScraper/1.0 (minha@example.com)",
+        "Referer": "https://maps-lead-scraper.minharafeek96.workers.dev/",
+        "Accept": "application/json",
+    }
+
+    items: list[dict[str, Any]] = []
+    async with httpx.AsyncClient(timeout=12.0, headers=headers, follow_redirects=True) as http_client:
+        for search_q in queries_to_try:
+            try:
+                resp = await http_client.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params={
+                        "q": search_q,
+                        "format": "jsonv2",
+                        "addressdetails": 1,
+                        "limit": min(max(limit, 10), 40),
+                    },
+                )
+                print(f"[Nominatim Fallback] '{search_q}' -> HTTP {resp.status_code}")
+                if resp.status_code == 200:
+                    items = resp.json()
+                    if items:
+                        break
+            except Exception as exc:
+                print(f"[Nominatim Fallback] Error on '{search_q}': {exc}")
 
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -432,6 +534,18 @@ async def fetch_maps_places(
 
     if not results:
         results = await _nominatim_fallback_places(
+            query=query,
+            location=location,
+            lat=lat,
+            lng=lng,
+            radius_km=radius_km,
+            limit=limit,
+            default_country=default_country,
+            grid_cells_count=len(grid_cells),
+        )
+
+    if not results:
+        results = await _photon_fallback_places(
             query=query,
             location=location,
             lat=lat,
