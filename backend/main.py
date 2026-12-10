@@ -1,4 +1,3 @@
-@'
 import csv
 import io
 import math
@@ -563,4 +562,3 @@ async def export_csv(job_id: str) -> StreamingResponse:
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="leads_{job_id[:8]}.csv"'},
     )
-'@ | Set-Content -Path "backend\main.py" -Encoding utf8 ; git add backend/main.py ; git commit -m "Handle empty Overpass responses and add Nominatim fallback" ; git push
