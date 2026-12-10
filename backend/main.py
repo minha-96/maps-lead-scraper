@@ -242,6 +242,7 @@ async def _photon_fallback_places(
 
     cafe_tokens = ("cafe", "coffee", "espresso", "bakery", "tea", "مقهى", "كافيه", "قهوة")
     is_cafe_query = any(k in q_lower for k in ("cafe", "coffee"))
+    skip_types = {"city", "state", "country", "district", "suburb", "neighbourhood", "administrative"}
 
     headers = {
         "User-Agent": "WorldwideMapsLeadScraper/1.0 (minha@example.com)",
@@ -266,8 +267,10 @@ async def _photon_fallback_places(
         print(f"[Photon Fallback] Error: {exc}")
         return []
 
-    out: list[dict[str, Any]] = []
+    strict_matches: list[dict[str, Any]] = []
+    relaxed_matches: list[dict[str, Any]] = []
     seen: set[str] = set()
+
     for idx, feat in enumerate(features):
         props = feat.get("properties") or {}
         geom = feat.get("geometry") or {}
@@ -283,23 +286,15 @@ async def _photon_fallback_places(
         if haversine_km(lat, lng, el_lat, el_lng) > radius_km:
             continue
 
-        osm_val = str(props.get("osm_value") or "").lower()
-        osm_key = str(props.get("osm_key") or "").lower()
-        ptype = str(props.get("type") or "").lower()
-        combined_meta = f"{name.lower()} {osm_val} {osm_key} {ptype}"
-
-        if is_cafe_query:
-            if ptype in ("city", "state", "country", "district", "suburb", "neighbourhood"):
-                continue
-            if not any(tok in combined_meta for tok in cafe_tokens):
-                continue
-        elif q_lower and q_lower not in combined_meta:
-            continue
-
         key = name.lower()
         if key in seen:
             continue
         seen.add(key)
+
+        osm_val = str(props.get("osm_value") or "").lower()
+        osm_key = str(props.get("osm_key") or "").lower()
+        ptype = str(props.get("type") or "").lower()
+        combined_meta = f"{name.lower()} {osm_val} {osm_key} {ptype}"
 
         addr_parts = [
             props.get("street"),
@@ -309,29 +304,38 @@ async def _photon_fallback_places(
         address = ", ".join(p.strip() for p in addr_parts if p and str(p).strip()) or location
         country = (props.get("country") or default_country or "").strip()
 
-        out.append(
-            {
-                "place_id": f"pho_{props.get('osm_id', idx + 1)}",
-                "business_name": name,
-                "category": query,
-                "sub_niche": props.get("osm_value") or props.get("type") or query,
-                "email": "",
-                "phone": "",
-                "website": "",
-                "address": address,
-                "country": country,
-                "latitude": round(el_lat, 6),
-                "longitude": round(el_lng, 6),
-                "maps_url": f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}",
-                "rating": 0.0,
-                "location_searched": location,
-                "grid_cells_count": grid_cells_count,
-            }
-        )
-        if len(out) >= limit:
-            break
+        row = {
+            "place_id": f"pho_{props.get('osm_id', idx + 1)}",
+            "business_name": name,
+            "category": query,
+            "sub_niche": props.get("osm_value") or props.get("type") or query,
+            "email": "",
+            "phone": "",
+            "website": "",
+            "address": address,
+            "country": country,
+            "latitude": round(el_lat, 6),
+            "longitude": round(el_lng, 6),
+            "maps_url": f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}",
+            "rating": 0.0,
+            "location_searched": location,
+            "grid_cells_count": grid_cells_count,
+        }
 
-    print(f"[Photon Fallback] Leads kept: {len(out)}")
+        if is_cafe_query:
+            if any(tok in combined_meta for tok in cafe_tokens):
+                strict_matches.append(row)
+            elif ptype not in skip_types and osm_val not in skip_types:
+                relaxed_matches.append(row)
+        else:
+            if not q_lower or q_lower in combined_meta:
+                strict_matches.append(row)
+            elif ptype not in skip_types and osm_val not in skip_types:
+                relaxed_matches.append(row)
+
+    chosen = strict_matches if strict_matches else relaxed_matches
+    out = chosen[:limit]
+    print(f"[Photon Fallback] Strict={len(strict_matches)}, Relaxed={len(relaxed_matches)}, Kept={len(out)}")
     return out
 
 
