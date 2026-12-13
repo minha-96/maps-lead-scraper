@@ -220,7 +220,6 @@ def extract_clean_phones(raw_text: str) -> list[str]:
         digits = re.sub(r"\D", "", candidate)
         if len(digits) < 7 or len(digits) > 15:
             continue
-        # Reject unformatted 8-digit numbers that look like dates or IDs without phone separators
         has_phone_marker = candidate.startswith("+") or any(ch in candidate for ch in ("-", "(", ")"))
         if not has_phone_marker and len(digits) == 8:
             continue
@@ -383,31 +382,47 @@ async def _geocode_query(q: str) -> dict[str, Any]:
     cleaned_q = _normalize_location_query(q)
     if not cleaned_q:
         raise HTTPException(status_code=400, detail="Location query is required")
-    headers = {"User-Agent": "GlobeLeads/1.0"}
-    async with httpx.AsyncClient(timeout=8.0, headers=headers) as http:
-        res = await http.get(
-            "https://nominatim.openstreetmap.org/search",
-            params={"q": cleaned_q, "format": "json", "limit": 3},
-        )
-        data = res.json() if res.status_code == 200 else []
-    if not data:
-        raise HTTPException(status_code=404, detail="Location not found on map")
 
-    # Prefer city/town/administrative place over smaller sub-places when multiple match
-    preferred = next(
-        (
-            item
-            for item in data
-            if str(item.get("class") or "").lower() in ("place", "boundary")
-            and str(item.get("type") or "").lower() in ("city", "town", "municipality", "administrative")
-        ),
-        data[0],
-    )
-    return {
-        "display_name": preferred.get("display_name", cleaned_q),
-        "lat": float(preferred["lat"]),
-        "lng": float(preferred["lon"]),
+    candidates = [cleaned_q]
+    if "bangalore" in cleaned_q.lower():
+        candidates.append(re.sub(r"\bbangalore\b", "Bengaluru", cleaned_q, flags=re.IGNORECASE))
+        candidates.append("Bengaluru, Karnataka, India")
+    elif "bengaluru" in cleaned_q.lower():
+        candidates.append("Bengaluru, Karnataka, India")
+
+    headers = {
+        "User-Agent": "GlobeLeads/1.0 (contact@example.com)",
+        "Accept": "application/json",
     }
+
+    async with httpx.AsyncClient(timeout=8.0, headers=headers) as http:
+        for candidate_q in candidates:
+            try:
+                res = await http.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params={"q": candidate_q, "format": "json", "limit": 5},
+                )
+                data = res.json() if res.status_code == 200 else []
+            except Exception:
+                data = []
+
+            if data:
+                preferred = next(
+                    (
+                        item
+                        for item in data
+                        if str(item.get("class") or "").lower() in ("place", "boundary")
+                        and str(item.get("type") or "").lower() in ("city", "town", "municipality", "administrative")
+                    ),
+                    data[0],
+                )
+                return {
+                    "display_name": preferred.get("display_name", candidate_q),
+                    "lat": float(preferred["lat"]),
+                    "lng": float(preferred["lon"]),
+                }
+
+    raise HTTPException(status_code=404, detail="Location not found on map")
 
 
 @app.get("/api/geocode")
