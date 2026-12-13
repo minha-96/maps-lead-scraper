@@ -77,9 +77,15 @@
       font-size: 13px;
       display: none;
     }
+    .hint-msg {
+      margin-top: 10px;
+      font-size: 12px;
+      color: #64748b;
+      min-height: 16px;
+    }
     button {
       width: 100%;
-      margin-top: 20px;
+      margin-top: 14px;
       padding: 11px;
       border: none;
       border-radius: 8px;
@@ -107,6 +113,7 @@
       <input id="password" type="password" placeholder="Enter password" autocomplete="current-password" required />
 
       <div id="errorMsg" class="error-msg"></div>
+      <div id="hintMsg" class="hint-msg"></div>
       <button id="submitBtn" type="submit">Sign In</button>
     </form>
   </div>
@@ -116,12 +123,8 @@
     const TOKEN_KEY = "maps_scraper_token";
     const USER_KEY = "maps_scraper_user";
 
-    function isDashboardPath() {
-      const path = window.location.pathname;
-      return path.endsWith("/index.html") || path === "/";
-    }
-
-    if (sessionStorage.getItem(TOKEN_KEY) && !isDashboardPath()) {
+    const pageName = window.location.pathname.split("/").pop().toLowerCase();
+    if (sessionStorage.getItem(TOKEN_KEY) && pageName === "login.html") {
       window.location.replace("./index.html");
     }
 
@@ -129,8 +132,10 @@
       e.preventDefault();
       const submitBtn = document.getElementById("submitBtn");
       const errorMsg = document.getElementById("errorMsg");
+      const hintMsg = document.getElementById("hintMsg");
 
       errorMsg.style.display = "none";
+      hintMsg.textContent = "Connecting to server (free instances may take a few seconds to wake up)...";
       submitBtn.disabled = true;
       submitBtn.textContent = "Signing in...";
 
@@ -149,8 +154,10 @@
         }
         sessionStorage.setItem(TOKEN_KEY, data.token);
         sessionStorage.setItem(USER_KEY, data.user || username);
+        hintMsg.textContent = "";
         window.location.replace("./index.html");
       } catch (err) {
+        hintMsg.textContent = "";
         errorMsg.textContent = err.message || "Could not connect to server.";
         errorMsg.style.display = "block";
         submitBtn.disabled = false;

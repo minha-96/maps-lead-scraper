@@ -3,221 +3,426 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>GlobeLeads</title>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-  <script>
-    const TOKEN_KEY = "maps_scraper_token";
-    const USER_KEY = "maps_scraper_user";
-    if (!sessionStorage.getItem(TOKEN_KEY)) {
-      window.location.replace("./login.html");
-    }
-  </script>
+  <title>GlobeLeads — Lead Scraper</title>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
   <style>
     * { box-sizing: border-box; }
-    body { font-family: Arial, sans-serif; margin: 20px; background: #f7f9fc; color: #1f2937; }
-    .topbar {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      background: #ffffff;
-      border: 1px solid #e5e7eb;
-      border-radius: 10px;
-      padding: 12px 18px;
-      margin-bottom: 18px;
-    }
-    .topbar h1 { margin: 0; font-size: 20px; color: #0f172a; }
-    .user-actions { display: flex; align-items: center; gap: 12px; font-size: 13px; color: #475569; }
-    .btn-logout {
+    body {
       margin: 0;
-      padding: 7px 12px;
-      background: #fee2e2;
-      color: #b91c1c;
-      border: 1px solid #fecaca;
+      font-family: Arial, sans-serif;
+      background: #f1f5f9;
+      color: #0f172a;
+    }
+    .topbar {
+      background: #0f172a;
+      color: #ffffff;
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 18px;
+    }
+    .user-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-size: 13px;
+      color: #cbd5e1;
+    }
+    .logout-btn {
+      background: #1e293b;
+      color: #ffffff;
+      border: 1px solid #475569;
+      padding: 6px 12px;
       border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
       font-weight: 600;
+    }
+    .logout-btn:hover { background: #334155; }
+
+    .container {
+      max-width: 1280px;
+      margin: 20px auto;
+      padding: 0 16px 32px;
+      display: grid;
+      grid-template-columns: 340px 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 900px) {
+      .container { grid-template-columns: 1fr; }
+    }
+
+    .card {
+      background: #ffffff;
+      border-radius: 10px;
+      padding: 18px;
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+      border: 1px solid #e2e8f0;
+    }
+    .card h2 {
+      margin: 0 0 14px;
+      font-size: 16px;
+      color: #0f172a;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 700;
+      color: #334155;
+      margin-top: 12px;
+      margin-bottom: 4px;
+    }
+    input[type="text"],
+    input[type="number"] {
+      width: 100%;
+      padding: 9px 11px;
+      border: 1px solid #cbd5e1;
+      border-radius: 7px;
+      font-size: 14px;
+      color: #0f172a;
+    }
+    input:focus {
+      outline: none;
+      border-color: #2563eb;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+    }
+    .row-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    .btn {
+      width: 100%;
+      margin-top: 12px;
+      padding: 10px 14px;
+      border: none;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .btn-secondary {
+      background: #e2e8f0;
+      color: #0f172a;
+    }
+    .btn-secondary:hover { background: #cbd5e1; }
+    .btn-primary {
+      background: #2563eb;
+      color: #ffffff;
+    }
+    .btn-primary:hover { background: #1d4ed8; }
+    .btn:disabled {
+      opacity: 0.65;
+      cursor: not-allowed;
+    }
+
+    .checks {
+      margin-top: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .check-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: #334155;
       cursor: pointer;
     }
-    .btn-logout:hover { background: #fecaca; }
-    .grid { display: grid; grid-template-columns: 360px 1fr; gap: 20px; align-items: start; }
-    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
-    .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
-    label { display: block; font-size: 13px; font-weight: 600; margin-top: 10px; margin-bottom: 4px; }
-    input[type="text"], input[type="number"] {
-      width: 100%;
-      padding: 8px;
-      border: 1px solid #cbd5e1;
-      border-radius: 6px;
-      font-size: 14px;
-    }
-    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; font-size: 13px; }
-    .checks { margin-top: 10px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
-    button { margin-top: 12px; padding: 10px 14px; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; }
-    button:disabled { opacity: 0.65; cursor: not-allowed; }
-    .btn-secondary { width: 100%; background: #e2e8f0; color: #0f172a; margin-top: 8px; }
-    .btn-secondary:hover:not(:disabled) { background: #cbd5e1; }
-    .btn-primary { width: 100%; background: #2563eb; color: #fff; }
-    .btn-primary:hover:not(:disabled) { background: #1d4ed8; }
-    .btn-export { background: #059669; color: #fff; display: none; margin-top: 0; }
-    .btn-export:hover { background: #047857; }
-    #map { height: 380px; border-radius: 10px; border: 1px solid #cbd5e1; background: #eef6ff; }
-    .status { margin-top: 10px; font-size: 13px; color: #334155; }
-    .error-banner {
-      display: none;
+    .check-item input { margin: 0; cursor: pointer; }
+
+    .coords-note {
       margin-top: 10px;
-      padding: 9px 12px;
-      border-radius: 6px;
-      background: #fef2f2;
-      border: 1px solid #fecaca;
-      color: #b91c1c;
-      font-size: 13px;
+      font-size: 12px;
+      color: #64748b;
     }
-    .table-header {
+
+    .right-col {
       display: flex;
-      justify-content: space-between;
+      flex-direction: column;
+      gap: 18px;
+    }
+    #map {
+      height: 300px;
+      width: 100%;
+      border-radius: 8px;
+      border: 1px solid #cbd5e1;
+      z-index: 1;
+    }
+
+    .status-banner {
+      display: none;
       align-items: center;
+      gap: 10px;
+      padding: 11px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .status-loading {
+      display: flex;
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+    }
+    .status-error {
+      display: flex;
+      background: #fef2f2;
+      color: #b91c1c;
+      border: 1px solid #fecaca;
+    }
+    .status-ok {
+      display: flex;
+      background: #f0fdf4;
+      color: #15803d;
+      border: 1px solid #bbf7d0;
+    }
+    .spinner {
+      width: 16px;
+      height: 16px;
+      border: 2.5px solid #93c5fd;
+      border-top-color: #1d4ed8;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      flex-shrink: 0;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .results-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
       margin-bottom: 12px;
     }
-    .table-header h3 { margin: 0; font-size: 16px; }
-    .table-wrap { overflow-x: auto; }
-    table { width: 100%; border-collapse: collapse; font-size: 13px; }
-    th, td { border-bottom: 1px solid #e5e7eb; padding: 9px 10px; text-align: left; vertical-align: top; }
-    th { background: #f8fafc; font-weight: 700; color: #334155; }
-    a { color: #2563eb; text-decoration: none; }
+    .results-header h2 { margin: 0; }
+    .btn-csv {
+      background: #16a34a;
+      color: #ffffff;
+      border: none;
+      padding: 8px 14px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn-csv:hover { background: #15803d; }
+    .btn-csv:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      min-width: 680px;
+    }
+    th, td {
+      padding: 10px 12px;
+      text-align: left;
+      border-bottom: 1px solid #e2e8f0;
+      vertical-align: top;
+    }
+    th {
+      background: #f8fafc;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: #475569;
+    }
+    tr:last-child td { border-bottom: none; }
+    a { color: #2563eb; text-decoration: none; word-break: break-word; }
     a:hover { text-decoration: underline; }
+    .empty-cell {
+      text-align: center;
+      color: #64748b;
+      padding: 24px;
+    }
   </style>
 </head>
 <body>
-  <div class="topbar">
-    <h1>GlobeLeads</h1>
-    <div class="user-actions">
-      <span>Signed in as <strong id="currentUser">User</strong></span>
-      <button id="logoutBtn" class="btn-logout" type="button">Logout</button>
+  <header class="topbar">
+    <div class="brand">GlobeLeads</div>
+    <div class="user-bar">
+      <span id="userLabel"></span>
+      <button id="logoutBtn" class="logout-btn" type="button">Sign Out</button>
     </div>
-  </div>
+  </header>
 
-  <div class="grid">
-    <div>
-      <div class="card">
-        <label for="query">Business Category / Keyword</label>
-        <input id="query" type="text" placeholder="e.g., IT companies, cafe, dentist" value="IT companies" />
+  <main class="container">
+    <section class="card">
+      <h2>Search Parameters</h2>
+      <form id="searchForm">
+        <label for="queryInput">Business Category / Keyword</label>
+        <input id="queryInput" type="text" value="mall" required />
 
-        <label for="location">City / Region / Country</label>
-        <input id="location" type="text" placeholder="e.g., Kochi, India" value="Kochi, India" />
-        <button id="locateBtn" class="btn-secondary" type="button">Pin Location on Map</button>
+        <label for="locationInput">City / Region / Country</label>
+        <input id="locationInput" type="text" value="Bengaluru, Karnataka, India" required />
+
+        <button id="pinBtn" class="btn btn-secondary" type="button">Pin Location on Map</button>
 
         <div class="row-2">
           <div>
-            <label for="radius">Radius (km)</label>
-            <input id="radius" type="number" min="1" max="50" value="10" />
+            <label for="radiusInput">Radius (km)</label>
+            <input id="radiusInput" type="number" min="1" max="200" step="1" value="10" />
           </div>
           <div>
-            <label for="limit">Max Leads</label>
-            <input id="limit" type="number" min="1" max="100" value="25" />
+            <label for="limitInput">Max Leads</label>
+            <input id="limitInput" type="number" min="1" max="100" step="1" value="25" />
           </div>
-        </div>
-
-        <label>Export & Table Columns</label>
-        <div class="fields">
-          <label><input type="checkbox" class="col-check" value="name" checked /> Name</label>
-          <label><input type="checkbox" class="col-check" value="category" checked /> Category</label>
-          <label><input type="checkbox" class="col-check" value="phone" checked /> Phone</label>
-          <label><input type="checkbox" class="col-check" value="email" checked /> Email</label>
-          <label><input type="checkbox" class="col-check" value="website" checked /> Website</label>
-          <label><input type="checkbox" class="col-check" value="address" checked /> Address</label>
-          <label><input type="checkbox" class="col-check" value="rating" /> Rating</label>
-          <label><input type="checkbox" class="col-check" value="maps_url" /> Maps URL</label>
         </div>
 
         <div class="checks">
-          <label><input id="scrapeEmails" type="checkbox" checked /> Crawl websites for emails</label>
-          <label><input id="onlyWithWebsite" type="checkbox" /> Only businesses with a website</label>
-          <label><input id="onlyWithEmail" type="checkbox" /> Only businesses with an email</label>
+          <label class="check-item">
+            <input id="scrapeEmailsCheck" type="checkbox" checked />
+            <span>Crawl websites for emails</span>
+          </label>
+          <label class="check-item">
+            <input id="onlyWebsiteCheck" type="checkbox" />
+            <span>Only businesses with a website</span>
+          </label>
+          <label class="check-item">
+            <input id="onlyEmailCheck" type="checkbox" />
+            <span>Only businesses with an email</span>
+          </label>
         </div>
 
-        <button id="searchBtn" class="btn-primary" type="button">Find Leads</button>
-        <div id="statusMsg" class="status">Ready to search.</div>
-        <div id="errorBanner" class="error-banner"></div>
-      </div>
-    </div>
+        <button id="searchBtn" class="btn btn-primary" type="submit">Find Leads</button>
+        <div id="coordsNote" class="coords-note">Pinned map center: 12.9768, 77.5901</div>
+      </form>
+    </section>
 
-    <div>
+    <section class="right-col">
       <div class="card">
         <div id="map"></div>
       </div>
 
+      <div id="statusBanner" class="status-banner" role="status"></div>
+
       <div class="card">
-        <div class="table-header">
-          <h3 id="resultsTitle">Leads (0)</h3>
-          <button id="exportBtn" class="btn-export" type="button">Download CSV</button>
+        <div class="results-header">
+          <h2 id="leadsTitle">Leads (0)</h2>
+          <button id="csvBtn" class="btn-csv" type="button" disabled>Download CSV</button>
         </div>
         <div class="table-wrap">
           <table>
-            <thead id="tableHead"></thead>
-            <tbody id="tableBody">
-              <tr><td colspan="6">No leads loaded yet. Enter a category and location, then click <strong>Find Leads</strong>.</td></tr>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Category</th>
+                <th>Phone</th>
+                <th>Email</th>
+                <th>Website</th>
+                <th>Address</th>
+              </tr>
+            </thead>
+            <tbody id="leadsBody">
+              <tr>
+                <td colspan="6" class="empty-cell">Run a search to load leads.</td>
+              </tr>
             </tbody>
           </table>
         </div>
       </div>
-    </div>
-  </div>
+    </section>
+  </main>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script>
     const API_BASE = "https://maps-lead-scraper-9pbq.onrender.com";
+    const TOKEN_KEY = "maps_scraper_token";
+    const USER_KEY = "maps_scraper_user";
+    const LOGIN_PAGE = "./login.html";
+
+    let currentCoords = { lat: 12.9767936, lng: 77.590082 };
     let currentLeads = [];
-    let selectedCoords = null;
-    let timerInterval = null;
 
-    document.getElementById("currentUser").textContent = sessionStorage.getItem(USER_KEY) || "User";
-
-    function logout() {
-      sessionStorage.removeItem(TOKEN_KEY);
-      sessionStorage.removeItem(USER_KEY);
-      window.location.replace("./login.html");
-    }
-
-    document.getElementById("logoutBtn").addEventListener("click", logout);
-
-    function authHeaders() {
-      const token = sessionStorage.getItem(TOKEN_KEY);
-      return {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${token}`
-      };
-    }
-
-    // Initialize map
-    const map = L.map("map").setView([9.9312, 76.2673], 11);
+    const map = L.map("map").setView([currentCoords.lat, currentCoords.lng], 12);
     L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
       maxZoom: 19,
       attribution: "&copy; OpenStreetMap contributors"
     }).addTo(map);
-    const markersLayer = L.layerGroup().addTo(map);
+    let marker = L.marker([currentCoords.lat, currentCoords.lng])
+      .addTo(map)
+      .bindPopup("Search Center");
 
-    map.on("click", (e) => {
-      selectedCoords = { lat: e.latlng.lat, lng: e.latlng.lng };
-      markersLayer.clearLayers();
-      L.marker([selectedCoords.lat, selectedCoords.lng]).addTo(markersLayer).bindPopup("Search Center").openPopup();
-      document.getElementById("statusMsg").textContent = `Pinned map center: ${selectedCoords.lat.toFixed(4)}, ${selectedCoords.lng.toFixed(4)}`;
-    });
-
-    function getSelectedColumns() {
-      const cols = Array.from(document.querySelectorAll(".col-check:checked")).map((cb) => cb.value);
-      return cols.length ? cols : ["name", "category", "phone", "email", "website", "address"];
+    function updateMapPin(lat, lng, label) {
+      currentCoords = { lat: Number(lat), lng: Number(lng) };
+      map.setView([currentCoords.lat, currentCoords.lng], 12);
+      marker.setLatLng([currentCoords.lat, currentCoords.lng]);
+      if (label) marker.bindPopup(label).openPopup();
+      document.getElementById("coordsNote").textContent =
+        `Pinned map center: ${currentCoords.lat.toFixed(4)}, ${currentCoords.lng.toFixed(4)}`;
     }
 
-    function showError(msg) {
-      const banner = document.getElementById("errorBanner");
-      banner.textContent = msg;
-      banner.style.display = "block";
+    function redirectToLogin() {
+      sessionStorage.removeItem(TOKEN_KEY);
+      sessionStorage.removeItem(USER_KEY);
+      window.location.replace(LOGIN_PAGE);
     }
 
-    function clearError() {
-      const banner = document.getElementById("errorBanner");
-      banner.style.display = "none";
-      banner.textContent = "";
+    function getAuthHeaders(extra = {}) {
+      const headers = { ...extra };
+      const token = sessionStorage.getItem(TOKEN_KEY);
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+      return headers;
+    }
+
+    async function apiFetch(path, options = {}) {
+      const res = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        headers: getAuthHeaders(options.headers || {})
+      });
+      if (res.status === 401) {
+        redirectToLogin();
+        throw new Error("Session expired. Redirecting to login...");
+      }
+      return res;
+    }
+
+    function setStatus(mode, message) {
+      const banner = document.getElementById("statusBanner");
+      banner.className = "status-banner";
+      if (!mode) {
+        banner.style.display = "none";
+        banner.innerHTML = "";
+        return;
+      }
+      if (mode === "loading") {
+        banner.classList.add("status-loading");
+        banner.innerHTML = `<span class="spinner"></span><span>${escapeHtml(message)}</span>`;
+      } else if (mode === "error") {
+        banner.classList.add("status-error");
+        banner.textContent = message;
+      } else {
+        banner.classList.add("status-ok");
+        banner.textContent = message;
+      }
     }
 
     function escapeHtml(val) {
@@ -228,177 +433,157 @@
         .replace(/"/g, "&quot;");
     }
 
-    function renderTable() {
-      const cols = getSelectedColumns();
-      const thead = document.getElementById("tableHead");
-      const tbody = document.getElementById("tableBody");
-      const exportBtn = document.getElementById("exportBtn");
+    function renderLeads(leads, elapsedSec = null) {
+      currentLeads = Array.isArray(leads) ? leads : [];
+      const tbody = document.getElementById("leadsBody");
+      const title = document.getElementById("leadsTitle");
+      const csvBtn = document.getElementById("csvBtn");
 
-      document.getElementById("resultsTitle").textContent = `Leads (${currentLeads.length})`;
-      thead.innerHTML = `<tr>${cols.map((c) => `<th>${escapeHtml(c.toUpperCase())}</th>`).join("")}</tr>`;
+      title.textContent = `Leads (${currentLeads.length})`;
+      csvBtn.disabled = currentLeads.length === 0;
 
       if (!currentLeads.length) {
-        exportBtn.style.display = "none";
-        tbody.innerHTML = `<tr><td colspan="${cols.length}">No matching leads found.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">No matching leads found for this search.</td></tr>`;
         return;
       }
 
-      exportBtn.style.display = "inline-block";
       tbody.innerHTML = currentLeads.map((row) => {
-        const cells = cols.map((col) => {
-          const val = row[col] ?? "";
-          if ((col === "website" || col === "maps_url") && val) {
-            return `<td><a href="${escapeHtml(val)}" target="_blank" rel="noopener noreferrer">${escapeHtml(val)}</a></td>`;
-          }
-          if (col === "email" && val) {
-            return `<td><a href="mailto:${escapeHtml(val)}">${escapeHtml(val)}</a></td>`;
-          }
-          return `<td>${escapeHtml(val)}</td>`;
-        });
-        return `<tr>${cells.join("")}</tr>`;
+        const name = escapeHtml(row.name || row.business_name || "");
+        const category = escapeHtml(row.category || "");
+        const phone = escapeHtml(row.phone || "");
+        const email = escapeHtml(row.email || "");
+        const rawWeb = String(row.website || "").trim();
+        const safeWeb = /^https?:\/\//i.test(rawWeb) ? rawWeb : "";
+        const websiteCell = safeWeb
+          ? `<a href="${escapeHtml(safeWeb)}" target="_blank" rel="noopener noreferrer">${escapeHtml(safeWeb)}</a>`
+          : "";
+        const address = escapeHtml(row.address || "");
+        return `
+          <tr>
+            <td>${name}</td>
+            <td>${category}</td>
+            <td>${phone}</td>
+            <td>${email}</td>
+            <td>${websiteCell}</td>
+            <td>${address}</td>
+          </tr>
+        `;
       }).join("");
+
+      if (elapsedSec !== null) {
+        setStatus("ok", `Found ${currentLeads.length} lead(s) in ${elapsedSec}s.`);
+      }
     }
 
-    document.querySelectorAll(".col-check").forEach((cb) => {
-      cb.addEventListener("change", renderTable);
-    });
+    function downloadCsv() {
+      if (!currentLeads.length) return;
+      const cols = ["name", "category", "phone", "email", "website", "address"];
+      const quote = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const lines = [
+        cols.join(","),
+        ...currentLeads.map((item) => cols.map((c) => quote(item[c] ?? "")).join(","))
+      ];
+      const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "globeleads.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    }
 
-    document.getElementById("locateBtn").addEventListener("click", async () => {
-      const location = document.getElementById("location").value.trim();
-      if (!location) return;
-      clearError();
-      const locateBtn = document.getElementById("locateBtn");
-      locateBtn.disabled = true;
-      locateBtn.textContent = "Locating...";
-      try {
-       const res = await fetch(`${API_BASE}/api/geocode?q=${encodeURIComponent(location)}`, {
-  headers: authHeaders()
-});
-        if (res.status === 401) {
-          logout();
-          return;
-        }
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Location not found");
-        selectedCoords = { lat: data.lat, lng: data.lng };
-        map.setView([data.lat, data.lng], 12);
-        markersLayer.clearLayers();
-        L.marker([data.lat, data.lng]).addTo(markersLayer).bindPopup(escapeHtml(data.display_name || location)).openPopup();
-        document.getElementById("statusMsg").textContent = `Centered on ${data.display_name || location}`;
-      } catch (err) {
-        showError(err.message || "Could not locate address.");
-      } finally {
-        locateBtn.disabled = false;
-        locateBtn.textContent = "Pin Location on Map";
+    async function geocodeLocation(locationText) {
+      const res = await apiFetch(`/api/geocode?q=${encodeURIComponent(locationText)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || "Could not find location on map.");
       }
-    });
+      return data;
+    }
 
-    document.getElementById("searchBtn").addEventListener("click", async () => {
-      const query = document.getElementById("query").value.trim();
-      const location = document.getElementById("location").value.trim();
-      const radius_km = Number(document.getElementById("radius").value) || 10;
-      const limit = Number(document.getElementById("limit").value) || 25;
-      const scrape_emails = document.getElementById("scrapeEmails").checked;
-      const only_with_website = document.getElementById("onlyWithWebsite").checked;
-      const only_with_email = document.getElementById("onlyWithEmail").checked;
-
-      if (!query || (!location && !selectedCoords)) {
-        showError("Please enter a business category and a location (or pin a point on the map).");
-        return;
-      }
-
-      clearError();
+    document.getElementById("pinBtn").addEventListener("click", async () => {
+      const loc = document.getElementById("locationInput").value.trim();
+      if (!loc) return;
+      const pinBtn = document.getElementById("pinBtn");
       const searchBtn = document.getElementById("searchBtn");
-      const statusMsg = document.getElementById("statusMsg");
+      pinBtn.disabled = true;
       searchBtn.disabled = true;
-
-      let seconds = 0;
-      searchBtn.textContent = "Searching... (0s)";
-      statusMsg.textContent = "Scraping leads... This may take a moment if the server is waking up.";
-      timerInterval = setInterval(() => {
-        seconds += 1;
-        searchBtn.textContent = `Searching... (${seconds}s)`;
-      }, 1000);
+      setStatus("loading", `Locating "${loc}" on map...`);
 
       try {
-        const payload = {
-          query,
-          location,
-          radius_km,
-          limit,
-          scrape_emails,
-          only_with_website,
-          only_with_email,
-          lat: selectedCoords ? selectedCoords.lat : null,
-          lng: selectedCoords ? selectedCoords.lng : null
-        };
+        const geo = await geocodeLocation(loc);
+        updateMapPin(geo.lat, geo.lng, geo.display_name || loc);
+        setStatus("ok", `Pinned to ${geo.display_name || loc}.`);
+      } catch (err) {
+        setStatus("error", err.message || "Geocoding failed.");
+      } finally {
+        pinBtn.disabled = false;
+        searchBtn.disabled = false;
+      }
+    });
 
-        const res = await fetch(`${API_BASE}/api/search`, {
+    document.getElementById("searchForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const query = document.getElementById("queryInput").value.trim();
+      const location = document.getElementById("locationInput").value.trim();
+      const radiusKm = Number(document.getElementById("radiusInput").value) || 10;
+      const limit = Number(document.getElementById("limitInput").value) || 25;
+      const scrapeEmails = document.getElementById("scrapeEmailsCheck").checked;
+      const onlyWithWebsite = document.getElementById("onlyWebsiteCheck").checked;
+      const onlyWithEmail = document.getElementById("onlyEmailCheck").checked;
+
+      const searchBtn = document.getElementById("searchBtn");
+      const pinBtn = document.getElementById("pinBtn");
+      searchBtn.disabled = true;
+      pinBtn.disabled = true;
+      searchBtn.textContent = "Searching...";
+      const startedAt = performance.now();
+      setStatus("loading", `Geocoding "${location}" and searching for "${query}"...`);
+
+      try {
+        const geo = await geocodeLocation(location);
+        updateMapPin(geo.lat, geo.lng, geo.display_name || location);
+
+        setStatus("loading", `Fetching leads around ${geo.display_name || location}...`);
+        const res = await apiFetch("/api/search", {
           method: "POST",
-          headers: authHeaders(),
-          body: JSON.stringify(payload)
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            query,
+            location,
+            lat: geo.lat,
+            lng: geo.lng,
+            radius_km: radiusKm,
+            limit,
+            scrape_emails: scrapeEmails,
+            only_with_website: onlyWithWebsite,
+            only_with_email: onlyWithEmail
+          })
         });
-
-        if (res.status === 401) {
-          logout();
-          return;
-        }
-
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
           throw new Error(data.detail || "Search failed.");
         }
 
-        currentLeads = Array.isArray(data.leads) ? data.leads : [];
-        renderTable();
-
-        markersLayer.clearLayers();
-        const bounds = [];
-        currentLeads.forEach((lead) => {
-          if (typeof lead.lat === "number" && typeof lead.lng === "number") {
-            L.marker([lead.lat, lead.lng])
-              .addTo(markersLayer)
-              .bindPopup(`<strong>${escapeHtml(lead.name)}</strong><br>${escapeHtml(lead.category || "")}`);
-            bounds.push([lead.lat, lead.lng]);
-          }
-        });
-        if (bounds.length) {
-          map.fitBounds(bounds, { padding: [30, 30] });
-        }
-
-        statusMsg.textContent = `Found ${currentLeads.length} leads in ${seconds}s.`;
+        const leads = Array.isArray(data) ? data : (data.leads || data.results || []);
+        const elapsed = ((performance.now() - startedAt) / 1000).toFixed(1);
+        renderLeads(leads, elapsed);
       } catch (err) {
-        showError(err.message || "Error while searching leads.");
-        statusMsg.textContent = "Search failed.";
+        setStatus("error", err.message || "Search request failed.");
       } finally {
-        clearInterval(timerInterval);
         searchBtn.disabled = false;
+        pinBtn.disabled = false;
         searchBtn.textContent = "Find Leads";
       }
     });
 
-    document.getElementById("exportBtn").addEventListener("click", () => {
-      if (!currentLeads.length) return;
-      const cols = getSelectedColumns();
-      const csvRows = [cols.join(",")];
-      currentLeads.forEach((row) => {
-        const line = cols.map((col) => {
-          const raw = String(row[col] ?? "").replace(/"/g, '""');
-          return `"${raw}"`;
-        });
-        csvRows.push(line.join(","));
-      });
+    document.getElementById("csvBtn").addEventListener("click", downloadCsv);
+    document.getElementById("logoutBtn").addEventListener("click", redirectToLogin);
 
-      const blob = new Blob([csvRows.join("\n")], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "globeleads_export.csv";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-    });
+    const savedUser = sessionStorage.getItem(USER_KEY);
+    if (savedUser) {
+      document.getElementById("userLabel").textContent = `Signed in as ${savedUser}`;
+    }
   </script>
 </body>
 </html>
