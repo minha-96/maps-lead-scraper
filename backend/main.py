@@ -422,6 +422,30 @@ async def _geocode_query(q: str) -> dict[str, Any]:
                     "lng": float(preferred["lon"]),
                 }
 
+    try:
+        async with httpx.AsyncClient(timeout=8.0, headers=headers, follow_redirects=True) as http:
+            for candidate_q in candidates:
+                res = await http.get(
+                    "https://photon.komoot.io/api/",
+                    params={"q": candidate_q, "limit": 5},
+                )
+                if res.status_code == 200:
+                    feats = (res.json() or {}).get("features") or []
+                    if feats:
+                        props = feats[0].get("properties") or {}
+                        coords = (feats[0].get("geometry") or {}).get("coordinates") or []
+                        if len(coords) >= 2:
+                            label = ", ".join(
+                                x for x in [props.get("name"), props.get("state"), props.get("country")] if x
+                            ) or candidate_q
+                            return {
+                                "display_name": label,
+                                "lat": float(coords[1]),
+                                "lng": float(coords[0]),
+                            }
+    except Exception:
+        pass
+
     raise HTTPException(status_code=404, detail="Location not found on map")
 
 
