@@ -37,8 +37,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+DATE_REGEX = re.compile(
+    r"\b(?:\d{1,4}[./-]\d{1,2}[./-]\d{2,4}|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{2,4})\b",
+    re.IGNORECASE,
+)
 EMAIL_REGEX = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
-PHONE_REGEX = re.compile(r"(?:\+?\d[\d\s\-().]{6,}\d)")
+PHONE_REGEX = re.compile(r"(?:\+\d{1,3}[\s\-().]*)?(?:\(?\d{2,5}\)?[\s\-().]+){1,4}\d{2,5}")
 
 OVERPASS_ENDPOINTS = [
     "https://overpass.kumi.systems/api/interpreter",
@@ -56,10 +60,10 @@ OSM_TAG_MAP: dict[str, str] = {
     "restaurants": '[amenity~"restaurant|fast_food"]',
     "hotel": '[tourism~"hotel|guest_house|hostel"]',
     "hotels": '[tourism~"hotel|guest_house|hostel"]',
-    "mall": '[shop~"mall|department_store"]',
-    "malls": '[shop~"mall|department_store"]',
-    "shopping mall": '[shop~"mall|department_store"]',
-    "shopping malls": '[shop~"mall|department_store"]',
+    "mall": '[shop="mall"]',
+    "malls": '[shop="mall"]',
+    "shopping mall": '[shop="mall"]',
+    "shopping malls": '[shop="mall"]',
     "hospital": '[amenity~"hospital|clinic"]',
     "hospitals": '[amenity~"hospital|clinic"]',
     "clinic": '[amenity~"clinic|doctors|hospital"]',
@@ -84,7 +88,7 @@ OSM_TAG_MAP: dict[str, str] = {
 }
 
 CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "mall": ("mall", "مول", "shopping", "plaza", "centre", "center", "department_store"),
+    "mall": ("mall", "مول", "plaza", "galleria", "arcade", "shopping centre", "shopping center"),
     "cafe": ("cafe", "coffee", "espresso", "bakery", "tea", "bistro", "roastery", "مقهى", "كافيه", "قهوة"),
     "restaurant": ("restaurant", "food", "dining", "grill", "steak", "burger", "kitchen", "مطعم"),
     "hotel": ("hotel", "resort", "inn", "lodge", "suites", "فندق"),
@@ -98,19 +102,34 @@ CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
 EXCLUDED_NICHES_BY_QUERY: dict[str, set[str]] = {
     "it": {"restaurant", "fast_food", "cafe", "coffee_shop", "bar", "pub", "hotel", "guest_house", "hostel"},
     "cafe": {"clothes", "clothing", "shoe", "shoes", "bank", "atm", "pharmacy", "hospital"},
+    "mall": {"suburb", "quarter", "neighbourhood", "village", "hamlet", "railway", "station", "pitch", "park"},
 }
 
 NOISE_TYPES = {
-    "city", "state", "country", "district", "suburb", "neighbourhood",
-    "administrative", "station", "railway", "bus_stop", "tram_stop", "fuel",
+    "city", "state", "country", "district", "suburb", "quarter", "neighbourhood",
+    "village", "hamlet", "locality", "administrative", "station", "railway",
+    "bus_stop", "tram_stop", "fuel", "pitch", "park",
 }
+
+NOISE_NAME_PATTERN = re.compile(
+    r"\b(junction|grounds?|ground|railway\s*station|metro\s*station|bus\s*station|station|redevelopment|layout|extension|nagar|palya|halli|ward|sector|phase\s*\d+)\b",
+    re.IGNORECASE,
+)
 
 SKIP_DOMAINS = (
     "facebook.com", "instagram.com", "linkedin.com", "twitter.com", "x.com",
     "youtube.com", "justdial.com", "indiamart.com", "zaubacorp.com", "tofler.in",
     "glassdoor.com", "ambitionbox.com", "yelp.com", "tripadvisor.com", "mapquest.com",
     "wikipedia.org", "openstreetmap.org", "google.com", "duckduckgo.com",
+    "magicbricks.com", "99acres.com", "indiarailinfo.com", "nic.in", "gov.in",
 )
+
+STOP_WORDS = {
+    "the", "and", "for", "with", "of", "in", "at", "by", "to", "from",
+    "mall", "malls", "shopping", "centre", "center", "cafe", "coffee",
+    "hotel", "hospital", "clinic", "store", "shop", "company", "companies",
+    "india", "saudi", "arabia", "bangalore", "bengaluru", "kochi", "mumbai", "dammam",
+}
 
 
 class LoginRequest(BaseModel):
@@ -191,6 +210,43 @@ def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     return 2 * earth_radius_km * math.asin(math.sqrt(min(1.0, max(0.0, a))))
 
 
+def extract_clean_phones(raw_text: str) -> list[str]:
+    if not raw_text:
+        return []
+    text_no_dates = DATE_REGEX.sub(" ", raw_text)
+    phones: list[str] = []
+    for match in PHONE_REGEX.finditer(text_no_dates):
+        candidate = re.sub(r"\s+", " ", match.group(0)).strip()
+        digits = re.sub(r"\D", "", candidate)
+        if len(digits) < 7 or len(digits) > 15:
+            continue
+        # Reject unformatted 8-digit numbers that look like dates or IDs without phone separators
+        has_phone_marker = candidate.startswith("+") or any(ch in candidate for ch in ("-", "(", ")"))
+        if not has_phone_marker and len(digits) == 8:
+            continue
+        if candidate not in phones:
+            phones.append(candidate)
+    return phones[:5]
+
+
+def _business_name_tokens(business_name: str) -> list[str]:
+    words = re.findall(r"[a-z0-9]+", (business_name or "").lower())
+    return [w for w in words if len(w) >= 3 and w not in STOP_WORDS]
+
+
+def _url_matches_business(url: str, business_name: str) -> bool:
+    if not url:
+        return False
+    host = (urlparse(url).netloc or "").lower().removeprefix("www.")
+    if not host or any(bad in host for bad in SKIP_DOMAINS):
+        return False
+    host_slug = re.sub(r"[^a-z0-9]", "", host.split(".")[0])
+    tokens = _business_name_tokens(business_name)
+    if not tokens:
+        return True
+    return any(tok in host_slug or tok in host for tok in tokens)
+
+
 def expected_country_keywords(location: str) -> list[str]:
     loc_lower = (location or "").lower()
     if any(k in loc_lower for k in ("saudi", "arabia", "ksa", "dammam", "damam", "riyadh", "khobar", "jeddah")):
@@ -233,8 +289,11 @@ def get_category_tokens(query: str) -> tuple[str, ...]:
 def is_excluded_niche(query: str, sub_niche: str, name: str = "") -> bool:
     q = (query or "").strip().lower()
     niche = (sub_niche or "").strip().lower()
-    name_low = (name or "").strip().lower()
-    if re.search(r"\bjunction\b", name_low):
+    name_clean = (name or "").strip()
+
+    if NOISE_NAME_PATTERN.search(name_clean):
+        return True
+    if niche in NOISE_TYPES:
         return True
     if not niche:
         return False
@@ -242,6 +301,8 @@ def is_excluded_niche(query: str, sub_niche: str, name: str = "") -> bool:
         return niche in EXCLUDED_NICHES_BY_QUERY["it"]
     if any(k in q for k in ("cafe", "coffee", "tea")):
         return niche in EXCLUDED_NICHES_BY_QUERY["cafe"]
+    if any(k in q for k in ("mall", "shopping")):
+        return niche in EXCLUDED_NICHES_BY_QUERY["mall"]
     return False
 
 
@@ -289,6 +350,11 @@ def build_overpass_filter(query: str) -> str:
                 f'nwr{tag_part}(around:{{radius}},{{lat}},{{lng}});'
                 f'nwr["name"~"(it|tech|infotech|software|digital|systems|solutions)",i](around:{{radius}},{{lat}},{{lng}});'
             )
+        if q_clean in ("mall", "malls", "shopping mall", "shopping malls"):
+            return (
+                f'nwr{tag_part}(around:{{radius}},{{lat}},{{lng}});'
+                f'nwr["shop"="department_store"]["name"~"mall",i](around:{{radius}},{{lat}},{{lng}});'
+            )
         return f"nwr{tag_part}(around:{{radius}},{{lat}},{{lng}});"
 
     for key, tag_expr in OSM_TAG_MAP.items():
@@ -305,24 +371,42 @@ def build_overpass_filter(query: str) -> str:
     )
 
 
+def _normalize_location_query(raw_q: str) -> str:
+    cleaned = re.sub(r"\bdamam\b", "Dammam", raw_q or "", flags=re.IGNORECASE)
+    cleaned = re.sub(r"\b(bamgalore|banglore)\b", "Bangalore", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"(?<=[a-zA-Z])\.(?=[a-zA-Z])", ", ", cleaned)
+    cleaned = re.sub(r"\s*,\s*", ", ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
 async def _geocode_query(q: str) -> dict[str, Any]:
-    cleaned_q = re.sub(r"\bdamam\b", "Dammam", q or "", flags=re.IGNORECASE).strip()
+    cleaned_q = _normalize_location_query(q)
     if not cleaned_q:
         raise HTTPException(status_code=400, detail="Location query is required")
     headers = {"User-Agent": "GlobeLeads/1.0"}
     async with httpx.AsyncClient(timeout=8.0, headers=headers) as http:
         res = await http.get(
             "https://nominatim.openstreetmap.org/search",
-            params={"q": cleaned_q, "format": "json", "limit": 1},
+            params={"q": cleaned_q, "format": "json", "limit": 3},
         )
         data = res.json() if res.status_code == 200 else []
     if not data:
         raise HTTPException(status_code=404, detail="Location not found on map")
-    top = data[0]
+
+    # Prefer city/town/administrative place over smaller sub-places when multiple match
+    preferred = next(
+        (
+            item
+            for item in data
+            if str(item.get("class") or "").lower() in ("place", "boundary")
+            and str(item.get("type") or "").lower() in ("city", "town", "municipality", "administrative")
+        ),
+        data[0],
+    )
     return {
-        "display_name": top.get("display_name", cleaned_q),
-        "lat": float(top["lat"]),
-        "lng": float(top["lon"]),
+        "display_name": preferred.get("display_name", cleaned_q),
+        "lat": float(preferred["lat"]),
+        "lng": float(preferred["lon"]),
     }
 
 
@@ -378,8 +462,6 @@ async def _photon_fallback_places(
         search_terms.extend(list(tokens[:3]))
     if q_lower and q_lower not in search_terms:
         search_terms.append(q_lower)
-    if city_part and city_part not in search_terms:
-        search_terms.append(city_part)
 
     headers = {
         "User-Agent": "GlobeLeads/1.0 (minha@example.com)",
@@ -387,7 +469,6 @@ async def _photon_fallback_places(
     }
 
     strict_matches: list[dict[str, Any]] = []
-    relaxed_matches: list[dict[str, Any]] = []
     seen: set[str] = set()
 
     async with httpx.AsyncClient(timeout=8.0, headers=headers, follow_redirects=True) as http_client:
@@ -428,6 +509,8 @@ async def _photon_fallback_places(
                 sub_niche = osm_val or ptype or clean_category
                 if is_excluded_niche(query, sub_niche, name):
                     continue
+                if not matches_query_relevance(query, name, sub_niche, ptype):
+                    continue
 
                 addr_parts = [
                     props.get("street"),
@@ -437,37 +520,33 @@ async def _photon_fallback_places(
                 address = ", ".join(p.strip() for p in addr_parts if p and str(p).strip()) or location
                 country = (props.get("country") or default_country or "").strip()
 
-                row = {
-                    "place_id": f"pho_{props.get('osm_id', idx + 1)}",
-                    "name": name,
-                    "business_name": name,
-                    "category": clean_category,
-                    "sub_niche": sub_niche,
-                    "email": "",
-                    "phone": "",
-                    "website": "",
-                    "address": address,
-                    "country": country,
-                    "lat": round(el_lat, 6),
-                    "lng": round(el_lng, 6),
-                    "latitude": round(el_lat, 6),
-                    "longitude": round(el_lng, 6),
-                    "maps_url": f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}",
-                    "rating": 0.0,
-                    "location_searched": location,
-                    "grid_cells_count": grid_cells_count,
-                }
-
-                if matches_query_relevance(query, name, sub_niche, ptype):
-                    strict_matches.append(row)
-                elif len(relaxed_matches) < limit:
-                    relaxed_matches.append(row)
+                strict_matches.append(
+                    {
+                        "place_id": f"pho_{props.get('osm_id', idx + 1)}",
+                        "name": name,
+                        "business_name": name,
+                        "category": clean_category,
+                        "sub_niche": sub_niche,
+                        "email": "",
+                        "phone": "",
+                        "website": "",
+                        "address": address,
+                        "country": country,
+                        "lat": round(el_lat, 6),
+                        "lng": round(el_lng, 6),
+                        "latitude": round(el_lat, 6),
+                        "longitude": round(el_lng, 6),
+                        "maps_url": f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}",
+                        "rating": 0.0,
+                        "location_searched": location,
+                        "grid_cells_count": grid_cells_count,
+                    }
+                )
 
             if len(strict_matches) >= limit:
                 break
 
-    chosen = strict_matches if strict_matches else relaxed_matches
-    return chosen[:limit]
+    return strict_matches[:limit]
 
 
 async def _nominatim_fallback_places(
@@ -527,8 +606,15 @@ async def _nominatim_fallback_places(
             continue
         seen.add(key)
 
+        item_class = str(item.get("class") or "").strip().lower()
+        item_type = str(item.get("type") or "").strip().lower()
+        if item_class in NOISE_TYPES or item_type in NOISE_TYPES:
+            continue
+
         sub_niche = str(item.get("type") or clean_category).strip()
         if is_excluded_niche(query, sub_niche, name):
+            continue
+        if not matches_query_relevance(query, name, sub_niche, item_type):
             continue
 
         addr_obj = item.get("address") or {}
@@ -599,7 +685,6 @@ async def fetch_maps_places(
         default_country = loc_parts[-1] if loc_parts else ""
 
     strict_results: list[dict[str, Any]] = []
-    relaxed_results: list[dict[str, Any]] = []
     seen: set[tuple[str, float, float]] = set()
 
     for el in elements:
@@ -636,7 +721,10 @@ async def fetch_maps_places(
             if has_country_tag and not any(kw in combined_loc for kw in expected_countries):
                 continue
 
-        phone = (tags.get("phone") or tags.get("contact:phone") or tags.get("mobile") or "").strip()
+        raw_phone = (tags.get("phone") or tags.get("contact:phone") or tags.get("mobile") or "").strip()
+        clean_phones = extract_clean_phones(raw_phone)
+        phone = clean_phones[0] if clean_phones else ""
+
         website = (tags.get("website") or tags.get("contact:website") or tags.get("url") or "").strip()
         if website and not website.startswith(("http://", "https://")):
             website = f"https://{website}"
@@ -649,39 +737,35 @@ async def fetch_maps_places(
             or clean_category
         )
 
-        record = {
-            "place_id": f"osm_{el.get('type', 'n')}_{el.get('id', len(strict_results) + len(relaxed_results) + 1)}",
-            "name": name,
-            "business_name": name,
-            "category": clean_category,
-            "sub_niche": sub_niche,
-            "email": email,
-            "phone": phone,
-            "website": website,
-            "address": address,
-            "country": country,
-            "lat": round(el_lat, 6),
-            "lng": round(el_lng, 6),
-            "latitude": round(el_lat, 6),
-            "longitude": round(el_lng, 6),
-            "maps_url": f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}",
-            "rating": 0.0,
-            "location_searched": location,
-            "grid_cells_count": len(grid_cells),
-        }
+        if not matches_query_relevance(query, name, sub_niche, str(el.get("type", ""))):
+            continue
 
-        if matches_query_relevance(query, name, sub_niche, str(el.get("type", ""))):
-            strict_results.append(record)
-            if len(strict_results) >= limit:
-                break
-        elif (
-            str(el.get("type", "")).lower() not in NOISE_TYPES
-            and not is_excluded_niche(query, sub_niche, name)
-            and len(relaxed_results) < limit
-        ):
-            relaxed_results.append(record)
+        strict_results.append(
+            {
+                "place_id": f"osm_{el.get('type', 'n')}_{el.get('id', len(strict_results) + 1)}",
+                "name": name,
+                "business_name": name,
+                "category": clean_category,
+                "sub_niche": sub_niche,
+                "email": email,
+                "phone": phone,
+                "website": website,
+                "address": address,
+                "country": country,
+                "lat": round(el_lat, 6),
+                "lng": round(el_lng, 6),
+                "latitude": round(el_lat, 6),
+                "longitude": round(el_lng, 6),
+                "maps_url": f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}",
+                "rating": 0.0,
+                "location_searched": location,
+                "grid_cells_count": len(grid_cells),
+            }
+        )
+        if len(strict_results) >= limit:
+            break
 
-    results = strict_results if strict_results else relaxed_results[:limit]
+    results = strict_results
 
     if not results:
         results = await _photon_fallback_places(
@@ -711,12 +795,8 @@ async def fetch_maps_places(
 
 
 async def _probe_domain_candidates(business_name: str, location: str, http: httpx.AsyncClient) -> str:
-    cleaned = re.sub(
-        r"\b(pvt|private|ltd|limited|llc|inc|corp|technologies|technology|solutions|systems|infotech|digital|it|company|co)\b",
-        " ",
-        (business_name or "").lower(),
-    )
-    slug = re.sub(r"[^a-z0-9]+", "", cleaned)
+    tokens = _business_name_tokens(business_name)
+    slug = "".join(tokens[:2]) if tokens else ""
     if len(slug) < 3:
         return ""
     loc_lower = (location or "").lower()
@@ -725,8 +805,10 @@ async def _probe_domain_candidates(business_name: str, location: str, http: http
         url = f"https://www.{slug}{tld}"
         try:
             res = await http.get(url)
-            if res.status_code < 400 and res.text:
-                return f"{urlparse(str(res.url)).scheme}://{urlparse(str(res.url)).netloc}"
+            final_url = str(res.url)
+            if res.status_code < 400 and res.text and _url_matches_business(final_url, business_name):
+                parsed = urlparse(final_url)
+                return f"{parsed.scheme}://{parsed.netloc}"
         except Exception:
             continue
     return ""
@@ -748,8 +830,7 @@ async def find_official_website(business_name: str, location: str) -> str:
                         href = unquote(qs.get("uddg", [""])[0])
                     if not href.startswith(("http://", "https://")):
                         continue
-                    domain = href.split("/")[2].lower()
-                    if any(bad in domain for bad in SKIP_DOMAINS):
+                    if not _url_matches_business(href, business_name):
                         continue
                     parts = href.split("/")
                     return f"{parts[0]}//{parts[2]}"
@@ -785,11 +866,9 @@ async def crawl_website_contacts(website_url: str) -> tuple[str, list[str], list
                 text = soup.get_text(" ", strip=True)
                 for m in EMAIL_REGEX.findall(text):
                     emails.add(m.lower())
-                for p in PHONE_REGEX.findall(text):
-                    cleaned_p = re.sub(r"\s+", " ", p).strip()
-                    digits_only = re.sub(r"\D", "", cleaned_p)
-                    if 7 <= len(digits_only) <= 15 and cleaned_p not in phones:
-                        phones.append(cleaned_p)
+                for p in extract_clean_phones(text):
+                    if p not in phones:
+                        phones.append(p)
                 snippets.append(text[:1200])
             except httpx.HTTPError:
                 continue
@@ -821,7 +900,7 @@ Website: {place.get("website")}
 Found emails: {emails}
 Found phones: {phones}
 Website text: {text}
-Extract valid contact emails, phone numbers, official website if mentioned, sub_niche, and lead_score (0-100).
+Extract valid contact emails, phone numbers, official website if mentioned, sub_niche, and lead_score (0-100). Never treat calendar dates as phone numbers.
 """
     try:
         resp = await client.aio.models.generate_content(
@@ -835,10 +914,16 @@ Extract valid contact emails, phone numbers, official website if mentioned, sub_
         )
         if resp.parsed:
             parsed: EnrichedContact = resp.parsed
+            cleaned_ai_phones = extract_clean_phones(" ".join(parsed.phones or []))
+            valid_ai_website = (
+                parsed.website
+                if parsed.website and _url_matches_business(parsed.website, str(place.get("business_name") or ""))
+                else ""
+            )
             return EnrichedContact(
                 emails=parsed.emails or emails,
-                phones=parsed.phones or phones or ([place["phone"]] if place.get("phone") else []),
-                website=parsed.website or place.get("website") or "",
+                phones=cleaned_ai_phones or phones or ([place["phone"]] if place.get("phone") else []),
+                website=valid_ai_website or place.get("website") or "",
                 sub_niche=parsed.sub_niche or sub_niche_default,
                 lead_score=parsed.lead_score,
             )
@@ -864,7 +949,7 @@ async def _process_single_lead(
     async with sem:
         website = place.get("website") or ""
         emails = [place["email"]] if place.get("email") else []
-        phones = [place["phone"]] if place.get("phone") else []
+        phones = extract_clean_phones(place.get("phone") or "")
         snippet = ""
 
         if scrape_emails:
@@ -882,7 +967,7 @@ async def _process_single_lead(
         enriched = await enrich_lead(place, snippet, emails, phones, query)
         final_website = enriched.website or website
         final_emails = enriched.emails or emails
-        final_phones = enriched.phones or phones
+        final_phones = extract_clean_phones(" ".join(enriched.phones or [])) or phones
 
         return {
             **place,
