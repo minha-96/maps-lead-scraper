@@ -3,155 +3,401 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sign In — Worldwide Maps Lead Scraper</title>
+  <title>GlobeLeads</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script>
+    const TOKEN_KEY = "maps_scraper_token";
+    const USER_KEY = "maps_scraper_user";
+    if (!sessionStorage.getItem(TOKEN_KEY)) {
+      window.location.replace("./login.html");
+    }
+  </script>
   <style>
     * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      min-height: 100vh;
+    body { font-family: Arial, sans-serif; margin: 20px; background: #f7f9fc; color: #1f2937; }
+    .topbar {
       display: flex;
+      justify-content: space-between;
       align-items: center;
-      justify-content: center;
-      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
-      font-family: Arial, sans-serif;
-      color: #1f2937;
-      padding: 20px;
-    }
-    .login-box {
-      width: 100%;
-      max-width: 400px;
       background: #ffffff;
-      border-radius: 12px;
-      padding: 32px 28px;
-      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.3);
+      border: 1px solid #e5e7eb;
+      border-radius: 10px;
+      padding: 12px 18px;
+      margin-bottom: 18px;
     }
-    .brand-badge {
-      display: inline-block;
-      background: #eff6ff;
-      color: #1d4ed8;
-      border: 1px solid #bfdbfe;
-      font-size: 12px;
-      font-weight: 700;
-      padding: 4px 10px;
-      border-radius: 999px;
-      margin-bottom: 12px;
-    }
-    h1 {
-      margin: 0 0 6px;
-      font-size: 22px;
-      color: #0f172a;
-    }
-    p.subtitle {
-      margin: 0 0 20px;
-      font-size: 13px;
-      color: #64748b;
-    }
-    label {
-      display: block;
-      font-size: 13px;
+    .topbar h1 { margin: 0; font-size: 20px; color: #0f172a; }
+    .user-actions { display: flex; align-items: center; gap: 12px; font-size: 13px; color: #475569; }
+    .btn-logout {
+      margin: 0;
+      padding: 7px 12px;
+      background: #fee2e2;
+      color: #b91c1c;
+      border: 1px solid #fecaca;
+      border-radius: 6px;
       font-weight: 600;
-      margin-top: 14px;
-      margin-bottom: 5px;
-      color: #334155;
+      cursor: pointer;
     }
-    input[type="text"],
-    input[type="password"] {
+    .btn-logout:hover { background: #fecaca; }
+    .grid { display: grid; grid-template-columns: 360px 1fr; gap: 20px; align-items: start; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    label { display: block; font-size: 13px; font-weight: 600; margin-top: 10px; margin-bottom: 4px; }
+    input[type="text"], input[type="number"] {
       width: 100%;
-      padding: 10px 12px;
+      padding: 8px;
       border: 1px solid #cbd5e1;
-      border-radius: 8px;
+      border-radius: 6px;
       font-size: 14px;
     }
-    input:focus {
-      outline: none;
-      border-color: #2563eb;
-      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
-    }
-    .error-msg {
-      margin-top: 14px;
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; font-size: 13px; }
+    .checks { margin-top: 10px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+    button { margin-top: 12px; padding: 10px 14px; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; }
+    button:disabled { opacity: 0.65; cursor: not-allowed; }
+    .btn-secondary { width: 100%; background: #e2e8f0; color: #0f172a; margin-top: 8px; }
+    .btn-secondary:hover:not(:disabled) { background: #cbd5e1; }
+    .btn-primary { width: 100%; background: #2563eb; color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: #1d4ed8; }
+    .btn-export { background: #059669; color: #fff; display: none; margin-top: 0; }
+    .btn-export:hover { background: #047857; }
+    #map { height: 380px; border-radius: 10px; border: 1px solid #cbd5e1; background: #eef6ff; }
+    .status { margin-top: 10px; font-size: 13px; color: #334155; }
+    .error-banner {
+      display: none;
+      margin-top: 10px;
       padding: 9px 12px;
       border-radius: 6px;
       background: #fef2f2;
       border: 1px solid #fecaca;
       color: #b91c1c;
       font-size: 13px;
-      display: none;
     }
-    button {
-      width: 100%;
-      margin-top: 20px;
-      padding: 11px;
-      border: none;
-      border-radius: 8px;
-      background: #2563eb;
-      color: #ffffff;
-      font-size: 15px;
-      font-weight: 700;
-      cursor: pointer;
+    .table-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
     }
-    button:hover { background: #1d4ed8; }
-    button:disabled { opacity: 0.65; cursor: not-allowed; }
+    .table-header h3 { margin: 0; font-size: 16px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid #e5e7eb; padding: 9px 10px; text-align: left; vertical-align: top; }
+    th { background: #f8fafc; font-weight: 700; color: #334155; }
+    a { color: #2563eb; text-decoration: none; }
+    a:hover { text-decoration: underline; }
   </style>
 </head>
 <body>
-  <div class="login-box">
-    <span class="brand-badge">Authorized Access</span>
-    <h1>Worldwide Maps Lead Scraper</h1>
-    <p class="subtitle">Sign in with your account to search leads and export CSVs.</p>
-
-    <form id="loginForm">
-      <label for="username">Username</label>
-      <input id="username" type="text" placeholder="Enter username" autocomplete="username" required />
-
-      <label for="password">Password</label>
-      <input id="password" type="password" placeholder="Enter password" autocomplete="current-password" required />
-
-      <div id="errorMsg" class="error-msg"></div>
-      <button id="submitBtn" type="submit">Sign In</button>
-    </form>
+  <div class="topbar">
+    <h1>GlobeLeads</h1>
+    <div class="user-actions">
+      <span>Signed in as <strong id="currentUser">User</strong></span>
+      <button id="logoutBtn" class="btn-logout" type="button">Logout</button>
+    </div>
   </div>
 
+  <div class="grid">
+    <div>
+      <div class="card">
+        <label for="query">Business Category / Keyword</label>
+        <input id="query" type="text" placeholder="e.g., IT companies, cafe, dentist" value="IT companies" />
+
+        <label for="location">City / Region / Country</label>
+        <input id="location" type="text" placeholder="e.g., Kochi, India" value="Kochi, India" />
+        <button id="locateBtn" class="btn-secondary" type="button">Pin Location on Map</button>
+
+        <div class="row-2">
+          <div>
+            <label for="radius">Radius (km)</label>
+            <input id="radius" type="number" min="1" max="50" value="10" />
+          </div>
+          <div>
+            <label for="limit">Max Leads</label>
+            <input id="limit" type="number" min="1" max="100" value="25" />
+          </div>
+        </div>
+
+        <label>Export & Table Columns</label>
+        <div class="fields">
+          <label><input type="checkbox" class="col-check" value="name" checked /> Name</label>
+          <label><input type="checkbox" class="col-check" value="category" checked /> Category</label>
+          <label><input type="checkbox" class="col-check" value="phone" checked /> Phone</label>
+          <label><input type="checkbox" class="col-check" value="email" checked /> Email</label>
+          <label><input type="checkbox" class="col-check" value="website" checked /> Website</label>
+          <label><input type="checkbox" class="col-check" value="address" checked /> Address</label>
+          <label><input type="checkbox" class="col-check" value="rating" /> Rating</label>
+          <label><input type="checkbox" class="col-check" value="maps_url" /> Maps URL</label>
+        </div>
+
+        <div class="checks">
+          <label><input id="scrapeEmails" type="checkbox" checked /> Crawl websites for emails</label>
+          <label><input id="onlyWithWebsite" type="checkbox" /> Only businesses with a website</label>
+          <label><input id="onlyWithEmail" type="checkbox" /> Only businesses with an email</label>
+        </div>
+
+        <button id="searchBtn" class="btn-primary" type="button">Find Leads</button>
+        <div id="statusMsg" class="status">Ready to search.</div>
+        <div id="errorBanner" class="error-banner"></div>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <div id="map"></div>
+      </div>
+
+      <div class="card">
+        <div class="table-header">
+          <h3 id="resultsTitle">Leads (0)</h3>
+          <button id="exportBtn" class="btn-export" type="button">Download CSV</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead id="tableHead"></thead>
+            <tbody id="tableBody">
+              <tr><td colspan="6">No leads loaded yet. Enter a category and location, then click <strong>Find Leads</strong>.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     const API_BASE = "https://maps-lead-scraper-9pbq.onrender.com";
-    const TOKEN_KEY = "maps_scraper_token";
-    const USER_KEY = "maps_scraper_user";
+    let currentLeads = [];
+    let selectedCoords = null;
+    let timerInterval = null;
 
-    // Redirect straight to dashboard if already signed in
-    if (sessionStorage.getItem(TOKEN_KEY)) {
-      window.location.replace("./index.html");
+    document.getElementById("currentUser").textContent = sessionStorage.getItem(USER_KEY) || "User";
+
+    function logout() {
+      sessionStorage.removeItem(TOKEN_KEY);
+      sessionStorage.removeItem(USER_KEY);
+      window.location.replace("./login.html");
     }
 
-    document.getElementById("loginForm").addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const submitBtn = document.getElementById("submitBtn");
-      const errorMsg = document.getElementById("errorMsg");
+    document.getElementById("logoutBtn").addEventListener("click", logout);
 
-      errorMsg.style.display = "none";
-      submitBtn.disabled = true;
-      submitBtn.textContent = "Signing in...";
+    function authHeaders() {
+      const token = sessionStorage.getItem(TOKEN_KEY);
+      return {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${token}`
+      };
+    }
 
-      const username = document.getElementById("username").value.trim();
-      const password = document.getElementById("password").value;
+    // Initialize map
+    const map = L.map("map").setView([9.9312, 76.2673], 11);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap contributors"
+    }).addTo(map);
+    const markersLayer = L.layerGroup().addTo(map);
+
+    map.on("click", (e) => {
+      selectedCoords = { lat: e.latlng.lat, lng: e.latlng.lng };
+      markersLayer.clearLayers();
+      L.marker([selectedCoords.lat, selectedCoords.lng]).addTo(markersLayer).bindPopup("Search Center").openPopup();
+      document.getElementById("statusMsg").textContent = `Pinned map center: ${selectedCoords.lat.toFixed(4)}, ${selectedCoords.lng.toFixed(4)}`;
+    });
+
+    function getSelectedColumns() {
+      const cols = Array.from(document.querySelectorAll(".col-check:checked")).map((cb) => cb.value);
+      return cols.length ? cols : ["name", "category", "phone", "email", "website", "address"];
+    }
+
+    function showError(msg) {
+      const banner = document.getElementById("errorBanner");
+      banner.textContent = msg;
+      banner.style.display = "block";
+    }
+
+    function clearError() {
+      const banner = document.getElementById("errorBanner");
+      banner.style.display = "none";
+      banner.textContent = "";
+    }
+
+    function escapeHtml(val) {
+      return String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderTable() {
+      const cols = getSelectedColumns();
+      const thead = document.getElementById("tableHead");
+      const tbody = document.getElementById("tableBody");
+      const exportBtn = document.getElementById("exportBtn");
+
+      document.getElementById("resultsTitle").textContent = `Leads (${currentLeads.length})`;
+      thead.innerHTML = `<tr>${cols.map((c) => `<th>${escapeHtml(c.toUpperCase())}</th>`).join("")}</tr>`;
+
+      if (!currentLeads.length) {
+        exportBtn.style.display = "none";
+        tbody.innerHTML = `<tr><td colspan="${cols.length}">No matching leads found.</td></tr>`;
+        return;
+      }
+
+      exportBtn.style.display = "inline-block";
+      tbody.innerHTML = currentLeads.map((row) => {
+        const cells = cols.map((col) => {
+          const val = row[col] ?? "";
+          if ((col === "website" || col === "maps_url") && val) {
+            return `<td><a href="${escapeHtml(val)}" target="_blank" rel="noopener noreferrer">${escapeHtml(val)}</a></td>`;
+          }
+          if (col === "email" && val) {
+            return `<td><a href="mailto:${escapeHtml(val)}">${escapeHtml(val)}</a></td>`;
+          }
+          return `<td>${escapeHtml(val)}</td>`;
+        });
+        return `<tr>${cells.join("")}</tr>`;
+      }).join("");
+    }
+
+    document.querySelectorAll(".col-check").forEach((cb) => {
+      cb.addEventListener("change", renderTable);
+    });
+
+    document.getElementById("locateBtn").addEventListener("click", async () => {
+      const location = document.getElementById("location").value.trim();
+      if (!location) return;
+      clearError();
+      const locateBtn = document.getElementById("locateBtn");
+      locateBtn.disabled = true;
+      locateBtn.textContent = "Locating...";
+      try {
+        const res = await fetch(`${API_BASE}/api/geocode?location=${encodeURIComponent(location)}`, {
+          headers: authHeaders()
+        });
+        if (res.status === 401) {
+          logout();
+          return;
+        }
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Location not found");
+        selectedCoords = { lat: data.lat, lng: data.lng };
+        map.setView([data.lat, data.lng], 12);
+        markersLayer.clearLayers();
+        L.marker([data.lat, data.lng]).addTo(markersLayer).bindPopup(escapeHtml(data.display_name || location)).openPopup();
+        document.getElementById("statusMsg").textContent = `Centered on ${data.display_name || location}`;
+      } catch (err) {
+        showError(err.message || "Could not locate address.");
+      } finally {
+        locateBtn.disabled = false;
+        locateBtn.textContent = "Pin Location on Map";
+      }
+    });
+
+    document.getElementById("searchBtn").addEventListener("click", async () => {
+      const query = document.getElementById("query").value.trim();
+      const location = document.getElementById("location").value.trim();
+      const radius_km = Number(document.getElementById("radius").value) || 10;
+      const limit = Number(document.getElementById("limit").value) || 25;
+      const scrape_emails = document.getElementById("scrapeEmails").checked;
+      const only_with_website = document.getElementById("onlyWithWebsite").checked;
+      const only_with_email = document.getElementById("onlyWithEmail").checked;
+
+      if (!query || (!location && !selectedCoords)) {
+        showError("Please enter a business category and a location (or pin a point on the map).");
+        return;
+      }
+
+      clearError();
+      const searchBtn = document.getElementById("searchBtn");
+      const statusMsg = document.getElementById("statusMsg");
+      searchBtn.disabled = true;
+
+      let seconds = 0;
+      searchBtn.textContent = "Searching... (0s)";
+      statusMsg.textContent = "Scraping leads... This may take a moment if the server is waking up.";
+      timerInterval = setInterval(() => {
+        seconds += 1;
+        searchBtn.textContent = `Searching... (${seconds}s)`;
+      }, 1000);
 
       try {
-        const res = await fetch(`${API_BASE}/api/login`, {
+        const payload = {
+          query,
+          location,
+          radius_km,
+          limit,
+          scrape_emails,
+          only_with_website,
+          only_with_email,
+          lat: selectedCoords ? selectedCoords.lat : null,
+          lng: selectedCoords ? selectedCoords.lng : null
+        };
+
+        const res = await fetch(`${API_BASE}/api/search`, {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ username, password })
+          headers: authHeaders(),
+          body: JSON.stringify(payload)
         });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.detail || "Invalid username or password");
+
+        if (res.status === 401) {
+          logout();
+          return;
         }
-        sessionStorage.setItem(TOKEN_KEY, data.token);
-        sessionStorage.setItem(USER_KEY, data.user || username);
-        window.location.replace("./index.html");
+
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.detail || "Search failed.");
+        }
+
+        currentLeads = Array.isArray(data.leads) ? data.leads : [];
+        renderTable();
+
+        markersLayer.clearLayers();
+        const bounds = [];
+        currentLeads.forEach((lead) => {
+          if (typeof lead.lat === "number" && typeof lead.lng === "number") {
+            L.marker([lead.lat, lead.lng])
+              .addTo(markersLayer)
+              .bindPopup(`<strong>${escapeHtml(lead.name)}</strong><br>${escapeHtml(lead.category || "")}`);
+            bounds.push([lead.lat, lead.lng]);
+          }
+        });
+        if (bounds.length) {
+          map.fitBounds(bounds, { padding: [30, 30] });
+        }
+
+        statusMsg.textContent = `Found ${currentLeads.length} leads in ${seconds}s.`;
       } catch (err) {
-        errorMsg.textContent = err.message || "Could not connect to server.";
-        errorMsg.style.display = "block";
-        submitBtn.disabled = false;
-        submitBtn.textContent = "Sign In";
+        showError(err.message || "Error while searching leads.");
+        statusMsg.textContent = "Search failed.";
+      } finally {
+        clearInterval(timerInterval);
+        searchBtn.disabled = false;
+        searchBtn.textContent = "Find Leads";
       }
+    });
+
+    document.getElementById("exportBtn").addEventListener("click", () => {
+      if (!currentLeads.length) return;
+      const cols = getSelectedColumns();
+      const csvRows = [cols.join(",")];
+      currentLeads.forEach((row) => {
+        const line = cols.map((col) => {
+          const raw = String(row[col] ?? "").replace(/"/g, '""');
+          return `"${raw}"`;
+        });
+        csvRows.push(line.join(","));
+      });
+
+      const blob = new Blob([csvRows.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "globeleads_export.csv";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
     });
   </script>
 </body>
