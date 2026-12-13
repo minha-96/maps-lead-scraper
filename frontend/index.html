@@ -3,481 +3,154 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Worldwide Maps Lead Scraper</title>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <title>Sign In — Worldwide Maps Lead Scraper</title>
   <style>
-    body { font-family: Arial, sans-serif; margin: 20px; background: #f7f9fc; color: #1f2937; }
-    .grid { display: grid; grid-template-columns: 360px 1fr; gap: 20px; align-items: start; }
-    .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
-    label { display: block; font-size: 13px; font-weight: 600; margin-top: 10px; margin-bottom: 4px; }
-    input[type="text"], input[type="number"] { width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
-    input[type="range"] { width: 100%; accent-color: #2563eb; cursor: pointer; margin: 4px 0; }
-    .slider-label { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 600; margin-top: 10px; margin-bottom: 4px; }
-    .slider-value { font-weight: 700; color: #2563eb; background: #eff6ff; padding: 2px 8px; border-radius: 999px; font-size: 12px; }
-    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-    .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; font-size: 13px; }
-    .checks { margin-top: 10px; font-size: 13px; }
-    button { margin-top: 12px; padding: 10px 14px; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; }
-    .btn-secondary { width: 100%; background: #e2e8f0; color: #0f172a; margin-top: 6px; }
-    .btn-primary { width: 100%; background: #2563eb; color: #fff; }
-    .btn-export { background: #059669; color: #fff; display: none; }
-    #map { height: 380px; border-radius: 10px; border: 1px solid #cbd5e1; background: #eef6ff; position: relative; }
-    .table-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-    .table-header h3 { margin: 0; }
-    .count-badge { background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
-    table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
-    th, td { border: 1px solid #e5e7eb; padding: 8px; text-align: left; }
-    th { background: #f1f5f9; }
-    .sl-col { width: 52px; text-align: center; font-weight: 700; color: #334155; }
-    .hint { font-size: 12px; color: #64748b; margin-top: 4px; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, #0f172a 0%, #1e3a8a 100%);
+      font-family: Arial, sans-serif;
+      color: #1f2937;
+      padding: 20px;
+    }
+    .login-box {
+      width: 100%;
+      max-width: 400px;
+      background: #ffffff;
+      border-radius: 12px;
+      padding: 32px 28px;
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.3);
+    }
+    .brand-badge {
+      display: inline-block;
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      margin-bottom: 12px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 22px;
+      color: #0f172a;
+    }
+    p.subtitle {
+      margin: 0 0 20px;
+      font-size: 13px;
+      color: #64748b;
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-top: 14px;
+      margin-bottom: 5px;
+      color: #334155;
+    }
+    input[type="text"],
+    input[type="password"] {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 14px;
+    }
+    input:focus {
+      outline: none;
+      border-color: #2563eb;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+    }
+    .error-msg {
+      margin-top: 14px;
+      padding: 9px 12px;
+      border-radius: 6px;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      color: #b91c1c;
+      font-size: 13px;
+      display: none;
+    }
+    button {
+      width: 100%;
+      margin-top: 20px;
+      padding: 11px;
+      border: none;
+      border-radius: 8px;
+      background: #2563eb;
+      color: #ffffff;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:hover { background: #1d4ed8; }
+    button:disabled { opacity: 0.65; cursor: not-allowed; }
   </style>
 </head>
 <body>
-  <h2>Worldwide Maps Lead &amp; Contact Finder</h2>
+  <div class="login-box">
+    <span class="brand-badge">Authorized Access</span>
+    <h1>Worldwide Maps Lead Scraper</h1>
+    <p class="subtitle">Sign in with your account to search leads and export CSVs.</p>
 
-  <div class="grid">
-    <div>
-      <div class="card">
-        <h3>1. Search, Map &amp; Filters</h3>
+    <form id="loginForm">
+      <label for="username">Username</label>
+      <input id="username" type="text" placeholder="Enter username" autocomplete="username" required />
 
-        <label for="query">Category / Keyword</label>
-        <input id="query" type="text" value="IT companies" placeholder="e.g., IT companies, cafes" />
+      <label for="password">Password</label>
+      <input id="password" type="password" placeholder="Enter password" autocomplete="current-password" required />
 
-        <label for="location">Worldwide Location</label>
-        <input id="location" type="text" value="Kochi, India" placeholder="e.g., Kochi, India or saudi damam" />
-        <button type="button" class="btn-secondary" id="locateBtn">Find Location on Map</button>
-        <div class="hint">Or click anywhere on the map to set Latitude &amp; Longitude.</div>
-
-        <div class="row-2">
-          <div>
-            <label for="lat">Latitude</label>
-            <input id="lat" type="number" step="any" value="9.9312" />
-          </div>
-          <div>
-            <label for="lng">Longitude</label>
-            <input id="lng" type="number" step="any" value="76.2673" />
-          </div>
-        </div>
-
-        <div class="row-2">
-          <div>
-            <div class="slider-label">
-              <label for="radiusKm" style="margin: 0;">Radius (km)</label>
-              <span class="slider-value" id="radiusValue">10 km</span>
-            </div>
-            <input id="radiusKm" type="range" step="1" min="1" max="200" value="10" />
-          </div>
-          <div>
-            <div class="slider-label">
-              <label for="minRating" style="margin: 0;">Min Rating</label>
-              <span class="slider-value" id="minRatingValue">0.0</span>
-            </div>
-            <input id="minRating" type="range" step="0.1" min="0" max="5" value="0" />
-          </div>
-        </div>
-
-        <div class="checks">
-          <label><input id="hasEmail" type="checkbox" /> Has Email Only</label>
-          <label><input id="hasPhone" type="checkbox" /> Has Phone Only</label>
-        </div>
-
-        <label>2. Select Data Fields to Show &amp; Export</label>
-        <div class="fields" id="fieldBoxes">
-          <label><input type="checkbox" value="business_name" checked /> Business Name</label>
-          <label><input type="checkbox" value="category" checked /> Category</label>
-          <label><input type="checkbox" value="sub_niche" checked /> Sub-Niche</label>
-          <label><input type="checkbox" value="email" checked /> Email ID</label>
-          <label><input type="checkbox" value="phone" checked /> Phone</label>
-          <label><input type="checkbox" value="website" checked /> Website</label>
-          <label><input type="checkbox" value="address" checked /> Address</label>
-          <label><input type="checkbox" value="country" checked /> Country</label>
-          <label><input type="checkbox" value="latitude" checked /> Latitude</label>
-          <label><input type="checkbox" value="longitude" checked /> Longitude</label>
-          <label><input type="checkbox" value="maps_url" checked /> Maps URL</label>
-          <label><input type="checkbox" value="rating" checked /> Rating</label>
-          <label><input type="checkbox" value="lead_score" checked /> Lead Score</label>
-        </div>
-
-        <button type="button" class="btn-primary" id="runBtn">Find Leads</button>
-        <button type="button" class="btn-export" id="exportBtn">Download CSV</button>
-        <div class="hint" id="status"></div>
-      </div>
-    </div>
-
-    <div>
-      <div class="card">
-        <h3>3. Interactive World Map</h3>
-        <div id="map"></div>
-        <div class="hint">Shows center pin, search radius, grid cells, and lead pins even if external map tiles are blocked.</div>
-      </div>
-
-      <div class="card">
-        <div class="table-header">
-          <h3>4. Leads Table</h3>
-          <span class="count-badge" id="resultCountBadge">0 Leads</span>
-        </div>
-        <div style="overflow-x: auto;">
-          <table id="resultsTable">
-            <thead></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-      </div>
-    </div>
+      <div id="errorMsg" class="error-msg"></div>
+      <button id="submitBtn" type="submit">Sign In</button>
+    </form>
   </div>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     const API_BASE = "https://maps-lead-scraper-9pbq.onrender.com";
-    let currentJobId = null;
-    let leafletMap = null;
-    let centerPin = null;
-    let radiusCircle = null;
-    let gridLayer = null;
-    let resultLayer = null;
+    const TOKEN_KEY = "maps_scraper_token";
+    const USER_KEY = "maps_scraper_user";
 
-    function updateSliderLabels() {
-      const radiusVal = parseFloat(document.getElementById("radiusKm").value) || 10;
-      const ratingVal = parseFloat(document.getElementById("minRating").value) || 0;
-      document.getElementById("radiusValue").textContent = `${radiusVal} km`;
-      document.getElementById("minRatingValue").textContent = ratingVal.toFixed(1);
+    // Redirect straight to dashboard if already signed in
+    if (sessionStorage.getItem(TOKEN_KEY)) {
+      window.location.replace("./index.html");
     }
 
-    function computeGrid(lat, lng, radiusKm, gridSize = 3) {
-      const latDelta = radiusKm / 111.0;
-      const cosLat = Math.max(Math.cos((lat * Math.PI) / 180), 0.1);
-      const lngDelta = radiusKm / (111.0 * cosLat);
-      const steps = [-1, 0, 1];
-      const cells = [];
-      for (const r of steps) {
-        for (const c of steps) {
-          cells.push({
-            lat: Number((lat + r * latDelta).toFixed(6)),
-            lng: Number((lng + c * lngDelta).toFixed(6))
-          });
-        }
-      }
-      return cells;
-    }
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const submitBtn = document.getElementById("submitBtn");
+      const errorMsg = document.getElementById("errorMsg");
 
-    function syncMapOverlays() {
-      updateSliderLabels();
-      const lat = parseFloat(document.getElementById("lat").value) || 9.9312;
-      const lng = parseFloat(document.getElementById("lng").value) || 76.2673;
-      const radiusKm = parseFloat(document.getElementById("radiusKm").value) || 10;
-      if (!leafletMap || !centerPin || !radiusCircle || !gridLayer) return;
+      errorMsg.style.display = "none";
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Signing in...";
 
-      centerPin.setLatLng([lat, lng]);
-      radiusCircle.setLatLng([lat, lng]).setRadius(radiusKm * 1000);
-      gridLayer.clearLayers();
-
-      computeGrid(lat, lng, radiusKm, 3).forEach((pt) => {
-        L.circleMarker([pt.lat, pt.lng], {
-          radius: 4,
-          color: "#475569",
-          fillColor: "#94a3b8",
-          fillOpacity: 0.7
-        }).addTo(gridLayer);
-      });
-    }
-
-    function applyMapLocation(lat, lng, displayName, zoom = 11) {
-      const numLat = Number(lat);
-      const numLng = Number(lng);
-      if (Number.isNaN(numLat) || Number.isNaN(numLng)) return;
-      document.getElementById("lat").value = numLat.toFixed(4);
-      document.getElementById("lng").value = numLng.toFixed(4);
-      if (displayName) {
-        document.getElementById("location").value = displayName;
-      }
-      if (leafletMap) {
-        leafletMap.setView([numLat, numLng], zoom);
-      }
-      syncMapOverlays();
-    }
-
-    async function reverseGeocodePin(lat, lng) {
-      const locInput = document.getElementById("location");
-      const status = document.getElementById("status");
-      const coordFallback = `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
-      locInput.value = coordFallback;
-      status.textContent = "Resolving pin location...";
+      const username = document.getElementById("username").value.trim();
+      const password = document.getElementById("password").value;
 
       try {
-        const res = await fetch(`${API_BASE}/api/geocode?q=${encodeURIComponent(`${lat},${lng}`)}`);
-        if (res.ok) {
-          const geo = await res.json();
-          if (geo.display_name) {
-            locInput.value = geo.display_name;
-            status.textContent = `Pin set to: ${geo.display_name}`;
-            return;
-          }
-        }
-      } catch {
-        // Fallback to Nominatim if backend geocode fails
-      }
-
-      try {
-        const nomRes = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}`);
-        if (nomRes.ok) {
-          const nom = await nomRes.json();
-          if (nom.display_name) {
-            locInput.value = nom.display_name;
-            status.textContent = `Pin set to: ${nom.display_name}`;
-            return;
-          }
-        }
-      } catch {
-        // Keep coordinate fallback
-      }
-
-      status.textContent = `Pin set to coordinates: ${coordFallback}`;
-    }
-
-    if (typeof L !== "undefined") {
-      try {
-        leafletMap = L.map("map", { preferCanvas: true }).setView([9.9312, 76.2673], 10);
-
-        const esriTiles = L.tileLayer(
-          "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-          { attribution: "Tiles &copy; Esri", maxZoom: 19 }
-        );
-        const osmTiles = L.tileLayer(
-          "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
-          { attribution: "&copy; OpenStreetMap", maxZoom: 19 }
-        );
-
-        esriTiles.addTo(leafletMap);
-        esriTiles.on("tileerror", () => {
-          if (!leafletMap.hasLayer(osmTiles)) {
-            osmTiles.addTo(leafletMap);
-          }
-        });
-
-        centerPin = L.marker([9.9312, 76.2673]).addTo(leafletMap);
-        radiusCircle = L.circle([9.9312, 76.2673], { radius: 10000, fillOpacity: 0.08 }).addTo(leafletMap);
-        gridLayer = L.layerGroup().addTo(leafletMap);
-        resultLayer = L.layerGroup().addTo(leafletMap);
-        syncMapOverlays();
-
-        leafletMap.on("click", (e) => {
-          const { lat, lng } = e.latlng;
-          document.getElementById("lat").value = lat.toFixed(4);
-          document.getElementById("lng").value = lng.toFixed(4);
-          syncMapOverlays();
-          reverseGeocodePin(lat, lng);
-        });
-      } catch (err) {
-        document.getElementById("map").innerHTML =
-          `<div style="padding:16px;color:#b91c1c;font-size:13px;">Map failed to initialize: ${err.message}</div>`;
-      }
-    } else {
-      document.getElementById("map").innerHTML =
-        "<div style='padding:16px;color:#b91c1c;font-size:13px;'>Leaflet library did not load from unpkg.com.</div>";
-    }
-
-    document.getElementById("radiusKm").addEventListener("input", syncMapOverlays);
-    document.getElementById("minRating").addEventListener("input", updateSliderLabels);
-    document.getElementById("lat").addEventListener("input", syncMapOverlays);
-    document.getElementById("lng").addEventListener("input", syncMapOverlays);
-    updateSliderLabels();
-
-    document.getElementById("locateBtn").addEventListener("click", async () => {
-      const q = document.getElementById("location").value.trim();
-      const status = document.getElementById("status");
-      if (!q) return;
-      status.textContent = "Locating on map...";
-
-      const lowerQ = q.toLowerCase();
-      const parts = q.split(",").map((s) => s.trim()).filter(Boolean);
-      const rawCity = (parts[0] || q).replace(/\b(india|saudi|arabia|ksa)\b/gi, "").trim() || parts[0] || q;
-      const cityLower = rawCity.toLowerCase();
-      const wantsIndia = /\bindia\b/.test(lowerQ) || parts.some((p) => p.toLowerCase() === "in");
-      const wantsSaudi = /\b(saudi|arabia|ksa)\b/.test(lowerQ);
-      const regionTokens = lowerQ
-        .split(/[\s,]+/)
-        .filter((t) => t.length > 1 && !["india", "in", "saudi", "arabia", "ksa"].includes(t));
-
-      function isIndiaResult(item) {
-        const cc = String(item.country_code || "").toUpperCase();
-        const country = String(item.country || "").toLowerCase();
-        const label = `${item.name || ""} ${item.admin1 || ""} ${item.country || ""} ${item.display_name || ""}`.toLowerCase();
-        const lat = Number(item.lat ?? item.latitude);
-        const lng = Number(item.lng ?? item.longitude);
-        const inIndiaBox = !Number.isNaN(lat) && !Number.isNaN(lng) && lat >= 6 && lat <= 38 && lng >= 68 && lng <= 98;
-        return cc === "IN" || country.includes("india") || label.includes("india") || inIndiaBox;
-      }
-
-      function isSaudiResult(item) {
-        const cc = String(item.country_code || "").toUpperCase();
-        const country = String(item.country || "").toLowerCase();
-        const label = `${item.name || ""} ${item.admin1 || ""} ${item.country || ""} ${item.display_name || ""}`.toLowerCase();
-        return cc === "SA" || country.includes("saudi arabia") || label.includes("saudi arabia");
-      }
-
-      try {
-        const res = await fetch(`${API_BASE}/api/geocode?q=${encodeURIComponent(q)}`);
-        if (res.ok) {
-          const geo = await res.json();
-          if ((!wantsIndia || isIndiaResult(geo)) && (!wantsSaudi || isSaudiResult(geo))) {
-            applyMapLocation(geo.lat, geo.lng, geo.display_name || q);
-            status.textContent = `Map centered on: ${geo.display_name || q}`;
-            return;
-          }
-        }
-      } catch {
-        // Fall through to Open-Meteo fallback
-      }
-
-      try {
-        const searchName = regionTokens.includes("damam")
-          ? q.replace(/\bdamam\b/gi, "dammam")
-          : rawCity;
-
-        async function queryOpenMeteo(withCountryCode) {
-          let ccParam = "";
-          if (withCountryCode && wantsIndia) ccParam = "&countryCode=IN";
-          else if (withCountryCode && wantsSaudi) ccParam = "&countryCode=SA";
-
-          const omRes = await fetch(
-            `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(searchName)}&count=10&language=en&format=json${ccParam}`
-          );
-          if (!omRes.ok) return null;
-          const omData = await omRes.json();
-          let list = omData.results || [];
-          if (!list.length) return null;
-
-          if (wantsIndia) {
-            list = list.filter(isIndiaResult);
-            if (!list.length) return null;
-          }
-          if (wantsSaudi) {
-            list = list.filter(isSaudiResult);
-            if (!list.length) return null;
-          }
-
-          return list[0];
-        }
-
-        const useCc = wantsIndia || wantsSaudi;
-        const top = useCc ? await queryOpenMeteo(true) : await queryOpenMeteo(false);
-        if (top) {
-          const label = [top.name, top.admin1, top.country].filter(Boolean).join(", ") || q;
-          applyMapLocation(top.latitude, top.longitude, label);
-          status.textContent = `Map centered on: ${label}`;
-          return;
-        }
-      } catch {
-        // Fallback also failed
-      }
-
-      if (wantsIndia && (cityLower === "kochi" || cityLower === "cochin")) {
-        applyMapLocation(9.9312, 76.2673, "Kochi, Kerala, India");
-        status.textContent = "Map centered on: Kochi, Kerala, India";
-        return;
-      }
-
-      if (wantsSaudi && regionTokens.some((t) => t === "damam" || t === "dammam")) {
-        applyMapLocation(26.4207, 50.0888, "Dammam, Eastern Province, Saudi Arabia");
-        status.textContent = "Map centered on: Dammam, Eastern Province, Saudi Arabia";
-        return;
-      }
-
-      status.textContent = "Location not found on map.";
-    });
-
-    function getSelectedFields() {
-      return Array.from(document.querySelectorAll("#fieldBoxes input:checked")).map((cb) => cb.value);
-    }
-
-    function renderTable(columns, leads) {
-      const thead = document.querySelector("#resultsTable thead");
-      const tbody = document.querySelector("#resultsTable tbody");
-      const badge = document.getElementById("resultCountBadge");
-      badge.textContent = `${leads.length} ${leads.length === 1 ? "Lead" : "Leads"}`;
-
-      thead.innerHTML =
-        "<tr><th class='sl-col'>#</th>" +
-        columns.map((c) => `<th>${c}</th>`).join("") +
-        "</tr>";
-
-      tbody.innerHTML = leads
-        .map(
-          (row, idx) =>
-            `<tr><td class='sl-col'>${idx + 1}</td>` +
-            columns.map((c) => `<td>${row[c] ?? ""}</td>`).join("") +
-            "</tr>"
-        )
-        .join("");
-    }
-
-    function renderMarkers(leads) {
-      if (!resultLayer) return;
-      resultLayer.clearLayers();
-      const baseLat = parseFloat(document.getElementById("lat").value) || 9.9312;
-      const baseLng = parseFloat(document.getElementById("lng").value) || 76.2673;
-
-      leads.forEach((lead, idx) => {
-        const lat = Number(lead.latitude) || (baseLat + idx * 0.01);
-        const lng = Number(lead.longitude) || (baseLng + idx * 0.01);
-        const marker = L.circleMarker([lat, lng], {
-          radius: 8,
-          color: "#1d4ed8",
-          fillColor: "#2563eb",
-          fillOpacity: 0.85
-        }).addTo(resultLayer);
-        marker.bindPopup(`<b>${idx + 1}. ${lead.business_name || "Business"}</b><br/>${lead.email || "No email"}<br/>${lead.phone || ""}`);
-      });
-    }
-
-    document.getElementById("runBtn").addEventListener("click", async () => {
-      const status = document.getElementById("status");
-      status.textContent = "Searching & enriching leads...";
-      syncMapOverlays();
-
-      const latVal = parseFloat(document.getElementById("lat").value) || 9.9312;
-      const lngVal = parseFloat(document.getElementById("lng").value) || 76.2673;
-
-      const payload = {
-        query: document.getElementById("query").value.trim() || "IT companies",
-        location: document.getElementById("location").value.trim() || `${latVal}, ${lngVal}`,
-        lat: latVal,
-        lng: lngVal,
-        radius_km: parseFloat(document.getElementById("radiusKm").value) || 10,
-        limit: 10,
-        selected_fields: getSelectedFields(),
-        has_email_only: document.getElementById("hasEmail").checked,
-        has_phone_only: document.getElementById("hasPhone").checked,
-        min_rating: parseFloat(document.getElementById("minRating").value) || 0
-      };
-
-      try {
-        const res = await fetch(`${API_BASE}/api/scrape`, {
+        const res = await fetch(`${API_BASE}/api/login`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload)
+          body: JSON.stringify({ username, password })
         });
-        if (!res.ok) {
-          status.textContent = `Scrape request failed with status ${res.status}.`;
-          return;
-        }
         const data = await res.json();
-        currentJobId = data.job_id;
-        renderTable(data.columns || payload.selected_fields, data.leads || []);
-        renderMarkers(data.leads || []);
-        if (currentJobId) {
-          document.getElementById("exportBtn").style.display = "inline-block";
+        if (!res.ok) {
+          throw new Error(data.detail || "Invalid username or password");
         }
-        const jobShort = currentJobId ? `${currentJobId.slice(0, 8)}...` : "done";
-        status.textContent = `Found ${data.count ?? 0} leads (Job ID: ${jobShort})`;
-      } catch {
-        status.textContent = "Error connecting to Render backend. Please try again shortly.";
-      }
-    });
-
-    document.getElementById("exportBtn").addEventListener("click", () => {
-      if (currentJobId) {
-        window.location.href = `${API_BASE}/api/export/${currentJobId}`;
+        sessionStorage.setItem(TOKEN_KEY, data.token);
+        sessionStorage.setItem(USER_KEY, data.user || username);
+        window.location.replace("./index.html");
+      } catch (err) {
+        errorMsg.textContent = err.message || "Could not connect to server.";
+        errorMsg.style.display = "block";
+        submitBtn.disabled = false;
+        submitBtn.textContent = "Sign In";
       }
     });
   </script>
