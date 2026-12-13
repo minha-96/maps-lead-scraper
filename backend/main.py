@@ -123,7 +123,7 @@ SKIP_DOMAINS = (
     "youtube.com", "justdial.com", "indiamart.com", "zaubacorp.com", "tofler.in",
     "glassdoor.com", "ambitionbox.com", "yelp.com", "tripadvisor.com", "mapquest.com",
     "wikipedia.org", "openstreetmap.org", "google.com", "duckduckgo.com",
-    "magicbricks.com", "99acres.com", "indiarailinfo.com", "nic.in", "gov.in",
+    "magicbricks.com", "99acres.com", "indiarailinfo.com", "nic.in", "gov.in", "saudidirectory.net", "arabdirectories.com", "yellowpages.com.sa",
 )
 
 STOP_WORDS = {
@@ -212,7 +212,7 @@ def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
     return 2 * earth_radius_km * math.asin(math.sqrt(min(1.0, max(0.0, a))))
 
 
-def extract_clean_phones(raw_text: str) -> list[str]:
+def extract_clean_phones(raw_text: str, location: str = "") -> list[str]:
     if not raw_text:
         return []
     if YEAR_RANGE_PATTERN.match(raw_text.strip()):
@@ -232,6 +232,14 @@ def extract_clean_phones(raw_text: str) -> list[str]:
         has_phone_marker = candidate.startswith("+") or any(ch in candidate for ch in ("-", "(", ")"))
         if not has_phone_marker and len(digits) == 8:
             continue
+        loc_l = (location or "").lower()
+        if candidate.startswith("+"):
+            if any(k in loc_l for k in ("saudi", "arabia", "ksa", "dammam", "damam", "riyadh", "khobar", "dhahran", "jeddah")):
+                if not re.match(r"^\+\s*966\b", candidate):
+                    continue
+            elif any(k in loc_l for k in ("india", "kochi", "cochin", "kerala", "bengaluru", "bangalore", "mumbai", "chennai", "delhi")):
+                if not re.match(r"^\+\s*91\b", candidate):
+                    continue
         if candidate not in phones:
             phones.append(candidate)
     return phones[:5]
@@ -779,7 +787,7 @@ async def fetch_maps_places(
                 continue
 
         raw_phone = (tags.get("phone") or tags.get("contact:phone") or tags.get("mobile") or "").strip()
-        clean_phones = extract_clean_phones(raw_phone)
+        clean_phones = extract_clean_phones(raw_phone, location)
         phone = clean_phones[0] if clean_phones else ""
 
         website = (tags.get("website") or tags.get("contact:website") or tags.get("url") or "").strip()
