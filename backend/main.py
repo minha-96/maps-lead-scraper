@@ -112,9 +112,11 @@ NOISE_TYPES = {
 }
 
 NOISE_NAME_PATTERN = re.compile(
-    r"\b(junction|grounds?|ground|railway\s*station|metro\s*station|bus\s*station|station|redevelopment|layout|extension|nagar|palya|halli|ward|sector|phase\s*\d+)\b",
+    r"\b(junction|grounds?|ground|railway\s*station|metro\s*station|bus\s*station|station|redevelopment|layout|extension|nagar|palya|halli|ward|sector|phase\s*\d+|underpass|overpass|flyover|road|rd|line|lane|marg|street|st|temple|swamy|church|mosque|masjid|dental|clinic|cleaners?|dry\s*clean)\b",
     re.IGNORECASE,
 )
+
+YEAR_RANGE_PATTERN = re.compile(r"^\s*(?:19|20)\d{2}\s*[\-–—/]+\s*(?:19|20)\d{2}\s*$")
 
 SKIP_DOMAINS = (
     "facebook.com", "instagram.com", "linkedin.com", "twitter.com", "x.com",
@@ -213,12 +215,19 @@ def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
 def extract_clean_phones(raw_text: str) -> list[str]:
     if not raw_text:
         return []
+    if YEAR_RANGE_PATTERN.match(raw_text.strip()):
+        return []
     text_no_dates = DATE_REGEX.sub(" ", raw_text)
+    text_no_dates = re.sub(r"\b(?:19|20)\d{2}\s*[\-–—/]+\s*(?:19|20)\d{2}\b", " ", text_no_dates)
     phones: list[str] = []
     for match in PHONE_REGEX.finditer(text_no_dates):
         candidate = re.sub(r"\s+", " ", match.group(0)).strip()
+        if YEAR_RANGE_PATTERN.match(candidate):
+            continue
         digits = re.sub(r"\D", "", candidate)
-        if len(digits) < 7 or len(digits) > 15:
+        if len(digits) < 8 or len(digits) > 13:
+            continue
+        if len(digits) == 8 and re.fullmatch(r"(?:19|20)\d{2}(?:19|20)\d{2}", digits):
             continue
         has_phone_marker = candidate.startswith("+") or any(ch in candidate for ch in ("-", "(", ")"))
         if not has_phone_marker and len(digits) == 8:
@@ -307,7 +316,8 @@ def is_excluded_niche(query: str, sub_niche: str, name: str = "") -> bool:
 
 def matches_query_relevance(query: str, name: str, sub_niche: str, osm_type: str = "") -> bool:
     osm_t = (osm_type or "").lower()
-    if osm_t in NOISE_TYPES:
+    niche_t = (sub_niche or "").strip().lower()
+    if osm_t in NOISE_TYPES or niche_t in NOISE_TYPES:
         return False
     if is_excluded_niche(query, sub_niche, name):
         return False
@@ -316,12 +326,20 @@ def matches_query_relevance(query: str, name: str, sub_niche: str, osm_type: str
     if not q_clean:
         return True
 
-    tokens = get_category_tokens(q_clean)
-    haystack = f"{name or ''} {sub_niche or ''} {osm_type or ''}".lower()
+    name_l = (name or "").strip().lower()
+    haystack = f"{name_l} {niche_t} {osm_t}".strip()
 
+    if q_clean in ("mall", "malls", "shopping mall", "shopping malls"):
+        if niche_t in ("mall", "shopping_centre", "shopping_center", "department_store"):
+            return True
+        return bool(re.search(r"\bmalls?\b", name_l))
+
+    tokens = get_category_tokens(q_clean)
     if tokens:
-        return any(tok in haystack for tok in tokens)
-    return q_clean in haystack
+        return any(re.search(rf"\b{re.escape(tok)}\b", haystack) for tok in tokens if tok.isascii()) or any(
+            tok in haystack for tok in tokens if not tok.isascii()
+        )
+    return bool(re.search(rf"\b{re.escape(q_clean)}\b", haystack))
 
 
 def build_map_grid(lat: float, lng: float, radius_km: float, grid_size: int = 2) -> list[dict[str, float]]:
