@@ -271,9 +271,9 @@
       locateBtn.disabled = true;
       locateBtn.textContent = "Locating...";
       try {
-        const res = await fetch(`${API_BASE}/api/geocode?location=${encodeURIComponent(location)}`, {
-          headers: authHeaders()
-        });
+       const res = await fetch(`${API_BASE}/api/geocode?q=${encodeURIComponent(location)}`, {
+  headers: authHeaders()
+});
         if (res.status === 401) {
           logout();
           return;

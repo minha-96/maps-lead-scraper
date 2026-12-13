@@ -1,13 +1,10 @@
 import asyncio
-import csv
 import hashlib
 import hmac
-import io
 import math
 import os
 import re
 import time
-import uuid
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -16,7 +13,6 @@ from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
 from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
@@ -31,7 +27,7 @@ APP_PASSWORD = os.getenv("APP_PASSWORD", "change-me")
 AUTH_SECRET = os.getenv("AUTH_SECRET", "dev-secret-change-in-prod")
 AUTH_REQUIRED = os.getenv("REQUIRE_AUTH", "false").lower() in ("1", "true", "yes")
 
-app = FastAPI(title="Worldwide Maps Lead Scraper API")
+app = FastAPI(title="GlobeLeads API")
 
 app.add_middleware(
     CORSMiddleware,
@@ -41,7 +37,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-JOBS: dict[str, dict[str, Any]] = {}
 EMAIL_REGEX = re.compile(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}")
 PHONE_REGEX = re.compile(r"(?:\+?\d[\d\s\-().]{6,}\d)")
 
@@ -123,33 +118,16 @@ class LoginRequest(BaseModel):
     password: str
 
 
-class ScrapeRequest(BaseModel):
+class SearchRequest(BaseModel):
     query: str = Field(default="IT companies")
     location: str = Field(default="Kochi, India")
-    lat: float = Field(default=9.9312)
-    lng: float = Field(default=76.2673)
+    lat: float | None = Field(default=None)
+    lng: float | None = Field(default=None)
     radius_km: float = Field(default=10.0, ge=1.0, le=200.0)
-    limit: int = Field(default=30, ge=1, le=100)
-    selected_fields: list[str] = Field(
-        default=[
-            "business_name",
-            "category",
-            "sub_niche",
-            "email",
-            "phone",
-            "website",
-            "address",
-            "country",
-            "latitude",
-            "longitude",
-            "maps_url",
-            "rating",
-            "lead_score",
-        ]
-    )
-    has_email_only: bool = False
-    has_phone_only: bool = False
-    min_rating: float = 0.0
+    limit: int = Field(default=25, ge=1, le=100)
+    scrape_emails: bool = True
+    only_with_website: bool = False
+    only_with_email: bool = False
 
 
 class EnrichedContact(BaseModel):
@@ -193,7 +171,11 @@ def verify_auth(authorization: str | None = Header(default=None)) -> str:
 async def login(req: LoginRequest) -> dict[str, str]:
     if req.username != APP_USERNAME or req.password != APP_PASSWORD:
         raise HTTPException(status_code=401, detail="Invalid credentials")
-    return {"token": _sign_token(req.username), "user": req.username, "auth_required": str(AUTH_REQUIRED).lower()}
+    return {
+        "token": _sign_token(req.username),
+        "user": req.username,
+        "auth_required": str(AUTH_REQUIRED).lower(),
+    }
 
 
 def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -323,10 +305,11 @@ def build_overpass_filter(query: str) -> str:
     )
 
 
-@app.get("/api/geocode")
-async def geocode_location(q: str) -> dict[str, Any]:
-    cleaned_q = re.sub(r"\bdamam\b", "Dammam", q or "", flags=re.IGNORECASE)
-    headers = {"User-Agent": "WorldwideLeadScraper/1.0"}
+async def _geocode_query(q: str) -> dict[str, Any]:
+    cleaned_q = re.sub(r"\bdamam\b", "Dammam", q or "", flags=re.IGNORECASE).strip()
+    if not cleaned_q:
+        raise HTTPException(status_code=400, detail="Location query is required")
+    headers = {"User-Agent": "GlobeLeads/1.0"}
     async with httpx.AsyncClient(timeout=8.0, headers=headers) as http:
         res = await http.get(
             "https://nominatim.openstreetmap.org/search",
@@ -343,6 +326,16 @@ async def geocode_location(q: str) -> dict[str, Any]:
     }
 
 
+@app.get("/api/geocode")
+async def geocode_location(
+    q: str | None = None,
+    location: str | None = None,
+    _user: str = Depends(verify_auth),
+) -> dict[str, Any]:
+    target = (q or location or "").strip()
+    return await _geocode_query(target)
+
+
 async def _run_overpass_query(overpass_ql: str) -> list[dict[str, Any]]:
     async with httpx.AsyncClient(timeout=12.0) as http_client:
         for endpoint in OVERPASS_ENDPOINTS:
@@ -351,7 +344,7 @@ async def _run_overpass_query(overpass_ql: str) -> list[dict[str, Any]]:
                     endpoint,
                     data={"data": overpass_ql},
                     headers={
-                        "User-Agent": "WorldwideMapsLeadScraper/1.0 (contact@example.com)",
+                        "User-Agent": "GlobeLeads/1.0 (contact@example.com)",
                         "Accept": "application/json",
                     },
                 )
@@ -389,7 +382,7 @@ async def _photon_fallback_places(
         search_terms.append(city_part)
 
     headers = {
-        "User-Agent": "WorldwideMapsLeadScraper/1.0 (minha@example.com)",
+        "User-Agent": "GlobeLeads/1.0 (minha@example.com)",
         "Accept": "application/json",
     }
 
@@ -446,6 +439,7 @@ async def _photon_fallback_places(
 
                 row = {
                     "place_id": f"pho_{props.get('osm_id', idx + 1)}",
+                    "name": name,
                     "business_name": name,
                     "category": clean_category,
                     "sub_niche": sub_niche,
@@ -454,6 +448,8 @@ async def _photon_fallback_places(
                     "website": "",
                     "address": address,
                     "country": country,
+                    "lat": round(el_lat, 6),
+                    "lng": round(el_lng, 6),
                     "latitude": round(el_lat, 6),
                     "longitude": round(el_lng, 6),
                     "maps_url": f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}",
@@ -491,7 +487,7 @@ async def _nominatim_fallback_places(
         queries_to_try.append(f"{query} in {location}".strip())
 
     headers = {
-        "User-Agent": "WorldwideMapsLeadScraper/1.0 (minha@example.com)",
+        "User-Agent": "GlobeLeads/1.0 (minha@example.com)",
         "Referer": "https://maps-lead-scraper.minharafeek96.workers.dev/",
         "Accept": "application/json",
     }
@@ -541,6 +537,7 @@ async def _nominatim_fallback_places(
         out.append(
             {
                 "place_id": f"nom_{item.get('place_id', idx + 1)}",
+                "name": name,
                 "business_name": name,
                 "category": clean_category,
                 "sub_niche": sub_niche,
@@ -549,6 +546,8 @@ async def _nominatim_fallback_places(
                 "website": "",
                 "address": address,
                 "country": country,
+                "lat": round(el_lat, 6),
+                "lng": round(el_lng, 6),
                 "latitude": round(el_lat, 6),
                 "longitude": round(el_lng, 6),
                 "maps_url": f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}",
@@ -652,6 +651,7 @@ async def fetch_maps_places(
 
         record = {
             "place_id": f"osm_{el.get('type', 'n')}_{el.get('id', len(strict_results) + len(relaxed_results) + 1)}",
+            "name": name,
             "business_name": name,
             "category": clean_category,
             "sub_niche": sub_niche,
@@ -660,6 +660,8 @@ async def fetch_maps_places(
             "website": website,
             "address": address,
             "country": country,
+            "lat": round(el_lat, 6),
+            "lng": round(el_lng, 6),
             "latitude": round(el_lat, 6),
             "longitude": round(el_lng, 6),
             "maps_url": f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}",
@@ -831,95 +833,104 @@ Extract valid contact emails, phone numbers, official website if mentioned, sub_
                 temperature=0.1,
             ),
         )
-        parsed = EnrichedContact.model_validate_json(resp.text or "{}")
-        parsed.emails = sorted(set(emails + [e.lower().strip() for e in parsed.emails if "@" in e]))
-        merged_phones = list(phones)
-        for p in parsed.phones:
-            p_clean = p.strip()
-            if p_clean and p_clean not in merged_phones:
-                merged_phones.append(p_clean)
-        parsed.phones = merged_phones
-        if not parsed.website and place.get("website"):
-            parsed.website = place["website"]
-        return parsed
-    except Exception:
-        return EnrichedContact(
-            emails=emails,
-            phones=phones or ([place["phone"]] if place.get("phone") else []),
-            website=place.get("website") or "",
-            sub_niche=sub_niche_default,
-            lead_score=fallback_score,
-        )
-
-
-async def _process_single_place(place: dict[str, Any], req: ScrapeRequest, sem: asyncio.Semaphore) -> dict[str, Any] | None:
-    async with sem:
-        website = (place.get("website") or "").strip()
-        if not website:
-            website = await find_official_website(place.get("business_name", ""), req.location)
-
-        if website:
-            text, emails, phones = await crawl_website_contacts(website)
-            enriched = await enrich_lead({**place, "website": website}, text, emails, phones, req.query)
-        else:
-            fallback_score = 75 if place.get("email") else (50 if place.get("phone") else 25)
-            enriched = EnrichedContact(
-                emails=[place["email"]] if place.get("email") else [],
-                phones=[place["phone"]] if place.get("phone") else [],
-                website="",
-                sub_niche=place.get("sub_niche") or format_clean_category(req.query),
-                lead_score=fallback_score,
+        if resp.parsed:
+            parsed: EnrichedContact = resp.parsed
+            return EnrichedContact(
+                emails=parsed.emails or emails,
+                phones=parsed.phones or phones or ([place["phone"]] if place.get("phone") else []),
+                website=parsed.website or place.get("website") or "",
+                sub_niche=parsed.sub_niche or sub_niche_default,
+                lead_score=parsed.lead_score,
             )
+    except Exception:
+        pass
 
-        lead = {
+    return EnrichedContact(
+        emails=emails,
+        phones=phones or ([place["phone"]] if place.get("phone") else []),
+        website=place.get("website") or "",
+        sub_niche=sub_niche_default,
+        lead_score=fallback_score,
+    )
+
+
+async def _process_single_lead(
+    place: dict[str, Any],
+    query: str,
+    location: str,
+    scrape_emails: bool,
+    sem: asyncio.Semaphore,
+) -> dict[str, Any]:
+    async with sem:
+        website = place.get("website") or ""
+        emails = [place["email"]] if place.get("email") else []
+        phones = [place["phone"]] if place.get("phone") else []
+        snippet = ""
+
+        if scrape_emails:
+            if not website:
+                website = await find_official_website(place["business_name"], location)
+            if website:
+                snippet, found_emails, found_phones = await crawl_website_contacts(website)
+                for m in found_emails:
+                    if m not in emails:
+                        emails.append(m)
+                for p in found_phones:
+                    if p not in phones:
+                        phones.append(p)
+
+        enriched = await enrich_lead(place, snippet, emails, phones, query)
+        final_website = enriched.website or website
+        final_emails = enriched.emails or emails
+        final_phones = enriched.phones or phones
+
+        return {
             **place,
-            "email": place.get("email") or (enriched.emails[0] if enriched.emails else ""),
-            "phone": place.get("phone") or (enriched.phones[0] if enriched.phones else ""),
-            "website": website or enriched.website or "",
-            "sub_niche": enriched.sub_niche or place.get("sub_niche") or format_clean_category(req.query),
+            "website": final_website,
+            "email": final_emails[0] if final_emails else "",
+            "emails": final_emails,
+            "phone": final_phones[0] if final_phones else "",
+            "phones": final_phones,
+            "sub_niche": enriched.sub_niche or place.get("sub_niche") or format_clean_category(query),
             "lead_score": enriched.lead_score,
         }
-        if req.has_email_only and not lead["email"]:
-            return None
-        if req.has_phone_only and not lead["phone"]:
-            return None
-        if req.min_rating > 0 and float(lead.get("rating") or 0) < req.min_rating:
-            return None
-        return {k: lead.get(k, "") for k in req.selected_fields if k in lead}
 
 
-@app.post("/api/scrape")
-async def scrape_leads(req: ScrapeRequest, _: str = Depends(verify_auth)) -> dict[str, Any]:
+@app.post("/api/search")
+async def search_leads(
+    req: SearchRequest,
+    _user: str = Depends(verify_auth),
+) -> dict[str, Any]:
+    lat = req.lat
+    lng = req.lng
+    if lat is None or lng is None:
+        geo = await _geocode_query(req.location)
+        lat = geo["lat"]
+        lng = geo["lng"]
+
     places = await fetch_maps_places(
-        req.query, req.location, req.lat, req.lng, req.radius_km, req.limit
+        query=req.query,
+        location=req.location,
+        lat=lat,
+        lng=lng,
+        radius_km=req.radius_km,
+        limit=req.limit,
     )
+
     sem = asyncio.Semaphore(6)
-    processed = await asyncio.gather(*[_process_single_place(p, req, sem) for p in places])
-    results = [r for r in processed if r is not None]
+    tasks = [
+        _process_single_lead(place, req.query, req.location, req.scrape_emails, sem)
+        for place in places
+    ]
+    leads = await asyncio.gather(*tasks) if tasks else []
 
-    job_id = str(uuid.uuid4())
-    JOBS[job_id] = {
-        "job_id": job_id,
-        "center": {"lat": req.lat, "lng": req.lng, "radius_km": req.radius_km},
-        "columns": req.selected_fields,
-        "count": len(results),
-        "leads": results,
+    if req.only_with_website:
+        leads = [item for item in leads if item.get("website")]
+    if req.only_with_email:
+        leads = [item for item in leads if item.get("email")]
+
+    return {
+        "leads": leads[: req.limit],
+        "center": {"lat": lat, "lng": lng},
+        "total": len(leads[: req.limit]),
     }
-    return JOBS[job_id]
-
-
-@app.get("/api/export/{job_id}")
-async def export_csv(job_id: str, _: str = Depends(verify_auth)) -> StreamingResponse:
-    job = JOBS.get(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
-    buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=job["columns"], extrasaction="ignore")
-    writer.writeheader()
-    writer.writerows(job["leads"])
-    buf.seek(0)
-    return StreamingResponse(
-        iter([buf.getvalue()]),
-        media_type="text/csv",
-        headers={"Content-Disposition": f'attachment; filename="leads_{job_id[:8]}.csv"'},
-    )
