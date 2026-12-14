@@ -371,6 +371,7 @@
     let marker = L.marker([currentCoords.lat, currentCoords.lng])
       .addTo(map)
       .bindPopup("Search Center");
+    let leadsLayer = L.layerGroup().addTo(map);
 
     function updateMapPin(lat, lng, label) {
       currentCoords = { lat: Number(lat), lng: Number(lng) };
@@ -434,6 +435,31 @@
         .replace(/"/g, "&quot;");
     }
 
+    function plotLeadsOnMap(leads) {
+      leadsLayer.clearLayers();
+      const bounds = [[currentCoords.lat, currentCoords.lng]];
+      leads.forEach((row) => {
+        const lat = Number(row.lat ?? row.latitude);
+        const lng = Number(row.lng ?? row.longitude);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        const name = escapeHtml(row.name || row.business_name || "Lead");
+        const addr = escapeHtml(row.address || "");
+        const phone = escapeHtml(row.phone || "");
+        const popup = `<strong>${name}</strong>${addr ? `<br>${addr}` : ""}${phone ? `<br>${phone}` : ""}`;
+        L.circleMarker([lat, lng], {
+          radius: 7,
+          color: "#1d4ed8",
+          fillColor: "#3b82f6",
+          fillOpacity: 0.9,
+          weight: 2
+        }).bindPopup(popup).addTo(leadsLayer);
+        bounds.push([lat, lng]);
+      });
+      if (bounds.length > 1) {
+        map.fitBounds(bounds, { padding: [35, 35], maxZoom: 14 });
+      }
+    }
+
     function renderLeads(leads, elapsedSec = null) {
       currentLeads = Array.isArray(leads) ? leads : [];
       const tbody = document.getElementById("leadsBody");
@@ -442,6 +468,7 @@
 
       title.textContent = `Leads (${currentLeads.length})`;
       csvBtn.disabled = currentLeads.length === 0;
+      plotLeadsOnMap(currentLeads);
 
       if (!currentLeads.length) {
         tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">No matching leads found for this search.</td></tr>`;
