@@ -1,3 +1,7 @@
+QUERY_SYNONYMS = {
+    "mall": ["mall", "shopping mall", "shopping centre", "shopping center", "plaza", "galleria"],
+    "malls": ["mall", "shopping mall", "shopping centre", "shopping center", "plaza", "galleria"],
+}
 import asyncio
 import hashlib
 import hmac
@@ -337,10 +341,10 @@ def matches_query_relevance(query: str, name: str, sub_niche: str, osm_type: str
     name_l = (name or "").strip().lower()
     haystack = f"{name_l} {niche_t} {osm_t}".strip()
 
-    if q_clean in ("mall", "malls", "shopping mall", "shopping malls"):
+    if q_clean in ("mall", "malls", "shopping mall", "shopping malls", "shopping centre", "shopping center"):
         if niche_t in ("mall", "shopping_centre", "shopping_center", "department_store"):
             return True
-        return bool(re.search(r"\bmalls?\b", name_l))
+        return bool(re.search(r"\b(malls?|shopping\s*cent(?:re|er)|plaza|galleria)\b", name_l))
 
     tokens = get_category_tokens(q_clean)
     if tokens:
@@ -486,7 +490,7 @@ async def geocode_location(
 
 
 async def _run_overpass_query(overpass_ql: str) -> list[dict[str, Any]]:
-    async with httpx.AsyncClient(timeout=12.0) as http_client:
+    async with httpx.AsyncClient(timeout=6.0) as http_client:
         for endpoint in OVERPASS_ENDPOINTS:
             try:
                 resp = await http_client.post(
@@ -731,7 +735,7 @@ async def fetch_maps_places(
         for cell in grid_cells
     )
     overpass_ql = f"""
-    [out:json][timeout:12];
+    [out:json][timeout:6];
     (
       {union_clauses}
     );
@@ -754,7 +758,22 @@ async def fetch_maps_places(
 
     for el in elements:
         tags = el.get("tags", {}) or {}
-        name = (tags.get("name:en") or tags.get("name") or "").strip()
+        name = (
+            tags.get("name:en")
+            or tags.get("official_name")
+            or tags.get("brand")
+            or tags.get("name")
+            or ""
+        ).strip()
+        if name.lower() in ("mall", "shopping mall", "shopping centre", "shopping center"):
+            raw_site = (tags.get("website") or tags.get("contact:website") or tags.get("url") or "").strip()
+            host = (urlparse(raw_site if raw_site.startswith("http") else f"https://{raw_site}").netloc or "").lower().removeprefix("www.")
+            root_host = host.split(".")[0] if host else ""
+            if root_host and root_host not in ("mall", "shopping", "www"):
+                readable = re.sub(r"[-_]+", " ", root_host).title()
+                if "mall" not in readable.lower() and "mall" in name.lower():
+                    readable = f"{readable} Mall"
+                name = readable
         if not name:
             continue
 
