@@ -1123,11 +1123,11 @@ async def search_leads(
         _process_single_lead(place, req.query, req.location, req.scrape_emails, sem)
         for place in places
     ]
-    try:
-    leads = await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=15.0) if tasks else []
-    leads = [item for item in leads if isinstance(item, dict)]
-except asyncio.TimeoutError:
-    leads = []
+            try:
+            leads = await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=15.0) if tasks else []
+            leads = [item for item in leads if isinstance(item, dict)]
+        except asyncio.TimeoutError:
+            leads = []
 
     if req.only_with_website:
         leads = [item for item in leads if item.get("website")]
