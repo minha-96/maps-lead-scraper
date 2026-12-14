@@ -507,8 +507,28 @@ async def _fetch_single_overpass(http_client: httpx.AsyncClient, endpoint: str, 
     return []
 
 
+async def _fetch_single_overpass(
+    http_client: httpx.AsyncClient, endpoint: str, overpass_ql: str
+) -> list[dict[str, Any]]:
+    try:
+        resp = await http_client.post(
+            endpoint,
+            data={"data": overpass_ql},
+            headers={
+                "User-Agent": "GlobeLeads/1.0 (contact@example.com)",
+                "Accept": "application/json",
+            },
+        )
+        body_text = (resp.text or "").strip()
+        if resp.status_code == 200 and body_text.startswith("{"):
+            return resp.json().get("elements", []) or []
+    except Exception:
+        return []
+    return []
+
+
 async def _run_overpass_query(overpass_ql: str) -> list[dict[str, Any]]:
-    async with httpx.AsyncClient(timeout=6.0) as http_client:
+    async with httpx.AsyncClient(timeout=5.5) as http_client:
         tasks = [
             asyncio.create_task(_fetch_single_overpass(http_client, ep, overpass_ql))
             for ep in OVERPASS_ENDPOINTS
@@ -522,7 +542,6 @@ async def _run_overpass_query(overpass_ql: str) -> list[dict[str, Any]]:
                 await asyncio.gather(*tasks, return_exceptions=True)
                 return elements
     return []
-
 
 async def _photon_fallback_places(
     query: str,
