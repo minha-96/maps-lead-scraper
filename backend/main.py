@@ -516,6 +516,7 @@ async def _google_places_search(
 ) -> list[dict[str, Any]]:
     if not GOOGLE_MAPS_API_KEY:
         return []
+    target_limit = max(1, min(int(limit or 25), 60))
     text_query = f"{query} in {location}".strip() if location else query.strip()
     radius_m = max(100.0, min(float(radius_km or 10.0) * 1000.0, 50000.0))
     headers = {
@@ -524,52 +525,73 @@ async def _google_places_search(
         "X-Goog-FieldMask": (
             "places.displayName,places.formattedAddress,places.location,"
             "places.nationalPhoneNumber,places.internationalPhoneNumber,"
-            "places.websiteUri,places.primaryTypeDisplayName"
+            "places.websiteUri,places.primaryTypeDisplayName,nextPageToken"
         ),
     }
-    payload = {
-        "textQuery": text_query,
-        "maxResultCount": min(max(int(limit or 20), 1), 20),
-        "locationBias": {
-            "circle": {
-                "center": {"latitude": float(lat), "longitude": float(lng)},
-                "radius": radius_m,
-            }
-        },
-    }
+    normalized: list[dict[str, Any]] = []
+    seen_keys: set[tuple[str, str]] = set()
+    page_token: str | None = None
+
     try:
         async with httpx.AsyncClient(timeout=12.0) as client:
-            resp = await client.post(
-                "https://places.googleapis.com/v1/places:searchText",
-                headers=headers,
-                json=payload,
-            )
-            if resp.status_code != 200:
-                return []
-            raw_places = resp.json().get("places", []) or []
+            for _ in range(3):
+                if len(normalized) >= target_limit:
+                    break
+                payload: dict[str, Any] = {
+                    "textQuery": text_query,
+                    "maxResultCount": min(20, target_limit - len(normalized)),
+                    "locationBias": {
+                        "circle": {
+                            "center": {"latitude": float(lat), "longitude": float(lng)},
+                            "radius": radius_m,
+                        }
+                    },
+                }
+                if page_token:
+                    payload["pageToken"] = page_token
+                resp = await client.post(
+                    "https://places.googleapis.com/v1/places:searchText",
+                    headers=headers,
+                    json=payload,
+                )
+                if resp.status_code != 200:
+                    break
+                data = resp.json()
+                raw_places = data.get("places", []) or []
+                for item in raw_places:
+                    loc = item.get("location") or {}
+                    if "latitude" not in loc or "longitude" not in loc:
+                        continue
+                    display_name = ((item.get("displayName") or {}).get("text") or "").strip()
+                    if not display_name:
+                        continue
+                    addr = (item.get("formattedAddress") or "").strip()
+                    dedup_key = (display_name.lower(), addr.lower())
+                    if dedup_key in seen_keys:
+                        continue
+                    seen_keys.add(dedup_key)
+                    category = ((item.get("primaryTypeDisplayName") or {}).get("text") or query).strip()
+                    phone = item.get("nationalPhoneNumber") or item.get("internationalPhoneNumber") or ""
+                    normalized.append(
+                        {
+                            "business_name": display_name,
+                            "name": display_name,
+                            "category": category,
+                            "address": addr,
+                            "phone": phone,
+                            "website": item.get("websiteUri") or "",
+                            "lat": float(loc["latitude"]),
+                            "lng": float(loc["longitude"]),
+                        }
+                    )
+                    if len(normalized) >= target_limit:
+                        break
+                page_token = data.get("nextPageToken")
+                if not page_token:
+                    break
     except Exception:
-        return []
-
-    normalized: list[dict[str, Any]] = []
-    for item in raw_places:
-        loc = item.get("location") or {}
-        if "latitude" not in loc or "longitude" not in loc:
-            continue
-        display_name = (item.get("displayName") or {}).get("text") or ""
-        category = (item.get("primaryTypeDisplayName") or {}).get("text") or query
-        phone = item.get("nationalPhoneNumber") or item.get("internationalPhoneNumber") or ""
-        normalized.append(
-            {
-                "name": display_name,
-                "category": category,
-                "address": item.get("formattedAddress") or "",
-                "phone": phone,
-                "website": item.get("websiteUri") or "",
-                "lat": float(loc["latitude"]),
-                "lng": float(loc["longitude"]),
-            }
-        )
-    return normalized
+        return normalized
+    return normalized[:target_limit]
 
 
 @app.get("/api/geocode")
@@ -850,7 +872,10 @@ async def fetch_maps_places(
     radius_km: float,
     limit: int,
 ) -> list[dict[str, Any]]:
-    grid_cells = build_map_grid(lat, lng, min(radius_km, 20.0), grid_size=2)
+        _gp = await _google_places_search(query, location, lat, lng, radius_km, limit)
+    if _gp:
+        return _gp
+grid_cells = build_map_grid(lat, lng, min(radius_km, 20.0), grid_size=2)
     cell_radius_m = int(min(max(radius_km * 1000 * 0.65, 3000.0), 30000.0))
     filter_template = build_overpass_filter(query)
     clean_category = format_clean_category(query)
