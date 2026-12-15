@@ -825,8 +825,8 @@ function downloadCsv() {
           body: JSON.stringify({
             query,
             location,
-            lat: pinnedLat,
-            lng: pinnedLng,
+            lat: geo.lat,
+            lng: geo.lng,
             radius_km: radiusKm,
             limit,
             scrape_emails: scrapeEmails,
