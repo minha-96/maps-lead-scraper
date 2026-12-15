@@ -876,10 +876,11 @@ async def fetch_maps_places(
     radius_km: float,
     limit: int,
 ) -> list[dict[str, Any]]:
-        _gp = await _google_places_search(query, location, lat, lng, radius_km, limit)
+    _gp = await _google_places_search(query, location, lat, lng, radius_km, limit)
     if _gp:
         return _gp
-grid_cells = build_map_grid(lat, lng, min(radius_km, 20.0), grid_size=2)
+
+    grid_cells = build_map_grid(lat, lng, min(radius_km, 20.0), grid_size=2)
     cell_radius_m = int(min(max(radius_km * 1000 * 0.65, 3000.0), 30000.0))
     filter_template = build_overpass_filter(query)
     clean_category = format_clean_category(query)
