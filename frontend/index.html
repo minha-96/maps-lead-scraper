@@ -702,19 +702,7 @@ function downloadCsv() {
   const quote = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const lines = [
     cols.join(","),
-      ...currentLeads.map((item, idx) => {
-        const record = {
-          serial: idx + 1,
-          name: item.business_name || item.name || "",
-          category: item.category || "",
-          phone: item.phone || "",
-          email: item.email || "",
-          website: item.website || "",
-          address: item.address || "",
-          google_maps_url: buildGoogleMapsLink(item),
-        };
-        return cols.map((c) => quote(record[c] ?? "")).join(",");
-      })
+    ...currentLeads.map((row, idx) =>
       [
         idx + 1,
         row.business_name || row.name || "",
@@ -729,8 +717,7 @@ function downloadCsv() {
         .join(",")
     ),
   ];
-        ...currentLeads.map((item) => cols.map((c) => quote(item[c] ?? "")).join(","))
-      ];
+
       const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
