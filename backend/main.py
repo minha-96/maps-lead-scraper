@@ -523,9 +523,11 @@ async def _google_places_search(
 
     # Build search centers: primary point first, then grid cells if target_limit > 20
     centers = [{"lat": float(lat), "lng": float(lng), "radius": radius_m}]
-    if target_limit > 20:
-        grid_cells = build_map_grid(float(lat), float(lng), min(float(radius_km or 10.0), 25.0), grid_size=3)
-        sub_radius = max(500.0, min(radius_m * 0.45, 25000.0))
+    r_km = float(radius_km or 10.0)
+    if target_limit > 20 or r_km > 12.0:
+        g_size = 4 if r_km > 12.0 else 3
+        grid_cells = build_map_grid(float(lat), float(lng), min(r_km, 35.0), grid_size=g_size)
+        sub_radius = max(600.0, min((radius_m / g_size) * 1.15, 25000.0))
         for cell in grid_cells:
             centers.append({"lat": float(cell["lat"]), "lng": float(cell["lng"]), "radius": sub_radius})
 
