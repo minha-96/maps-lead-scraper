@@ -852,7 +852,7 @@ function downloadCsv() {
         });
         if (!res.ok || !res.body) {
           const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.detail || "Search stream failed.");
+          throw new Error(formatErrMsg(errData, "Search stream failed."));
         }
 
         const reader = res.body.getReader();
@@ -872,6 +872,8 @@ function downloadCsv() {
             const msg = JSON.parse(line);
             if (msg.type === "meta" && msg.center) {
               updateMapPin(msg.center.lat, msg.center.lng, location);
+            } else if (msg.type === "error") {
+              throw new Error(formatErrMsg(msg.detail || msg, "Search stream failed."));
             } else if (msg.type === "lead" && msg.lead) {
               if (isPaused) {
                 pauseBuffer.push(msg.lead);
