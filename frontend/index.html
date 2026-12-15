@@ -580,13 +580,7 @@ function updateMapPin(lat, lng, label) {
   if (bounds.length > 1 && leafletMap) {
     leafletMap.fitBounds(bounds, { padding: [24, 24] });
   }
-}).bindPopup(popup).addTo(leadsLayer);
-        bounds.push([lat, lng]);
-      });
-      if (bounds.length > 1) {
-        map.fitBounds(bounds, { padding: [35, 35], maxZoom: 14 });
-      }
-    }
+}
 
     function renderLeads(leads, elapsedSec = null) {
       currentLeads = Array.isArray(leads) ? leads : [];
