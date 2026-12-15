@@ -259,7 +259,12 @@
       color: #64748b;
       padding: 24px;
     }
-  </style>
+  
+  .workspace-grid { display: grid; grid-template-columns: 360px 1fr; gap: 16px; align-items: start; }
+  .map-hero { width: 100%; min-height: 380px; }
+  @media (max-width: 900px) { .workspace-grid { grid-template-columns: 1fr; } }
+
+</style>
   <link rel="stylesheet" href="https://cdn.datatables.net/1.13.8/css/jquery.dataTables.min.css" />
 </head>
 <body>
@@ -272,7 +277,8 @@
   </header>
 
   <main class="container">
-    <section class="card">
+    <div class="workspace-grid">
+<section class="card">
       <h2>Search Parameters</h2>
       <form id="searchForm">
         <label for="queryInput">Business Category / Keyword</label>
@@ -359,6 +365,7 @@
         </div>
       </div>
     </section>
+</div>
   </main>
 <script>
     const API_BASE = "https://maps-lead-scraper-9pbq.onrender.com";
