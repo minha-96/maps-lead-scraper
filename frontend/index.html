@@ -260,6 +260,7 @@
       padding: 24px;
     }
   </style>
+  <link rel="stylesheet" href="https://cdn.datatables.net/1.13.8/css/jquery.dataTables.min.css" />
 </head>
 <body>
   <header class="topbar">
@@ -326,16 +327,27 @@
           <h2 id="leadsTitle">Leads (0)</h2>
           <button id="csvBtn" class="btn-csv" type="button" disabled>Download CSV</button>
         </div>
-        <div class="table-wrap">
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;margin-bottom:10px;">
+  <div style="display:flex;gap:8px;">
+    <button id="tabLeadsBtn" class="btn" type="button">Leads Table</button>
+    <button id="tabAddressesBtn" class="btn" type="button">Addresses</button>
+  </div>
+  <input id="tableQuickSearch" type="search" placeholder="Search in results..." style="max-width:260px;padding:6px 10px;" />
+</div>
+<div id="addressesPanel" style="display:none;max-height:360px;overflow:auto;border:1px solid #e5e7eb;border-radius:8px;padding:12px;background:#fafafa;margin-bottom:12px;"></div>
+
+<div class="table-wrap">
           <table>
             <thead>
               <tr>
+                <th>#</th>
                 <th>Name</th>
                 <th>Category</th>
                 <th>Phone</th>
                 <th>Email</th>
                 <th>Website</th>
                 <th>Address</th>
+                <th>Google Maps</th>
               </tr>
             </thead>
             <tbody id="leadsBody">
@@ -583,55 +595,128 @@ function updateMapPin(lat, lng, label) {
   }
 }
 
-    function renderLeads(leads, elapsedSec = null) {
-      currentLeads = Array.isArray(leads) ? leads : [];
-      const tbody = document.getElementById("leadsBody");
-      const title = document.getElementById("leadsTitle");
-      const csvBtn = document.getElementById("csvBtn");
+    let leadsDataTable = null;
 
-      title.textContent = `Leads (${currentLeads.length})`;
-      csvBtn.disabled = currentLeads.length === 0;
-      plotLeadsOnMap(currentLeads);
+function buildGoogleMapsLink(row) {
+  const lat = Number(row.lat ?? row.latitude);
+  const lng = Number(row.lng ?? row.longitude);
+  const name = (row.business_name || row.name || "").trim();
+  const addr = (row.address || "").trim();
+  const queryText = [name, addr].filter(Boolean).join(", ");
+  if (Number.isFinite(lat) && Number.isFinite(lng)) {
+    const q = queryText ? encodeURIComponent(queryText) : `${lat},${lng}`;
+    return `https://www.google.com/maps/search/?api=1&query=${q}&center=${lat},${lng}`;
+  }
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(queryText || "place")}`;
+}
 
-      if (!currentLeads.length) {
-        tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">No matching leads found for this search.</td></tr>`;
-        return;
-      }
+function renderAddressesView(leads) {
+  const panel = document.getElementById("addressesPanel");
+  if (!panel) return;
+  if (!leads.length) {
+    panel.innerHTML = "<p>No addresses available yet.</p>";
+    return;
+  }
+  panel.innerHTML = leads
+    .map((row, idx) => {
+      const num = idx + 1;
+      const name = escapeHtml(row.business_name || row.name || "Place");
+      const addr = escapeHtml(row.address || "Address not available");
+      const mapsUrl = escapeHtml(buildGoogleMapsLink(row));
+      return `<div style="padding:8px 4px;border-bottom:1px solid #e5e7eb;display:flex;justify-content:space-between;gap:12px;align-items:center;">
+        <div><strong>${num}. ${name}</strong><br><span>${addr}</span></div>
+        <a href="${mapsUrl}" target="_blank" rel="noopener noreferrer">Open in Google Maps</a>
+      </div>`;
+    })
+    .join("");
+}
 
-      tbody.innerHTML = currentLeads.map((row) => {
-        const name = escapeHtml(row.name || row.business_name || "");
-        const category = escapeHtml(row.category || "");
-        const phone = escapeHtml(row.phone || "");
-        const email = escapeHtml(row.email || "");
-        const rawWeb = String(row.website || "").trim();
-        const safeWeb = /^https?:\/\//i.test(rawWeb) ? rawWeb : "";
-        const websiteCell = safeWeb
-          ? `<a href="${escapeHtml(safeWeb)}" target="_blank" rel="noopener noreferrer">${escapeHtml(safeWeb)}</a>`
-          : "";
-        const address = escapeHtml(row.address || "");
-        return `
-          <tr>
-            <td>${name}</td>
-            <td>${category}</td>
-            <td>${phone}</td>
-            <td>${email}</td>
-            <td>${websiteCell}</td>
-            <td>${address}</td>
-          </tr>
-        `;
-      }).join("");
+function renderLeads(leads, elapsedSec = null) {
+  currentLeads = Array.isArray(leads) ? leads : [];
+  const tbody = document.getElementById("leadsBody");
+  const title = document.getElementById("leadsTitle");
+  const csvBtn = document.getElementById("csvBtn");
+  const tableEl = tbody ? tbody.closest("table") : null;
 
-      if (elapsedSec !== null) {
-        setStatus("ok", `Found ${currentLeads.length} lead(s) in ${elapsedSec}s.`);
-      }
+  if (window.jQuery && window.jQuery.fn && window.jQuery.fn.DataTable && tableEl) {
+    if (window.jQuery.fn.DataTable.isDataTable(tableEl)) {
+      window.jQuery(tableEl).DataTable().destroy();
     }
+  }
 
-    function downloadCsv() {
-      if (!currentLeads.length) return;
-      const cols = ["name", "category", "phone", "email", "website", "address"];
-      const quote = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-      const lines = [
-        cols.join(","),
+  const timeSuffix = elapsedSec !== null ? ` (${elapsedSec}s)` : "";
+  title.textContent = `Leads (${currentLeads.length})${timeSuffix}`;
+  csvBtn.disabled = currentLeads.length === 0;
+  plotLeadsOnMap(currentLeads);
+  renderAddressesView(currentLeads);
+
+  if (!currentLeads.length) {
+    tbody.innerHTML = `<tr><td colspan="8" class="empty-cell">No matching leads found for this search.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = currentLeads
+    .map((row, index) => {
+      const serial = index + 1;
+      const name = escapeHtml(row.business_name || row.name || "");
+      const category = escapeHtml(row.category || "");
+      const phone = escapeHtml(row.phone || "");
+      const email = escapeHtml(row.email || "");
+      const rawSite = (row.website || "").trim();
+      const safeSite = rawSite ? (/^https?:\/\//i.test(rawSite) ? rawSite : `https://${rawSite}`) : "";
+      const siteCell = safeSite
+        ? `<a href="${escapeHtml(safeSite)}" target="_blank" rel="noopener noreferrer">${escapeHtml(rawSite)}</a>`
+        : "";
+      const address = escapeHtml(row.address || "");
+      const mapsHref = escapeHtml(buildGoogleMapsLink(row));
+      const mapsCell = `<a href="${mapsHref}" target="_blank" rel="noopener noreferrer">Google Maps</a>`;
+      return `<tr>
+        <td>${serial}</td>
+        <td>${name}</td>
+        <td>${category}</td>
+        <td>${phone}</td>
+        <td>${email}</td>
+        <td>${siteCell}</td>
+        <td>${address}</td>
+        <td>${mapsCell}</td>
+      </tr>`;
+    })
+    .join("");
+
+  if (window.jQuery && window.jQuery.fn && window.jQuery.fn.DataTable && tableEl) {
+    leadsDataTable = window.jQuery(tableEl).DataTable({
+      pageLength: 25,
+      order: [[0, "asc"]],
+      retrieve: true,
+    });
+    const quickInput = document.getElementById("tableQuickSearch");
+    if (quickInput && quickInput.value) {
+      leadsDataTable.search(quickInput.value).draw();
+    }
+  }
+}
+
+function downloadCsv() {
+  if (!currentLeads.length) return;
+  const cols = ["serial", "name", "category", "phone", "email", "website", "address", "google_maps_url"];
+  const quote = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const lines = [
+    cols.join(","),
+    ...currentLeads.map((row, idx) =>
+      [
+        idx + 1,
+        row.business_name || row.name || "",
+        row.category || "",
+        row.phone || "",
+        row.email || "",
+        row.website || "",
+        row.address || "",
+        buildGoogleMapsLink(row),
+      ]
+        .map(quote)
+        .join(",")
+    ),
+  ];
         ...currentLeads.map((item) => cols.map((c) => quote(item[c] ?? "")).join(","))
       ];
       const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
@@ -729,6 +814,31 @@ function updateMapPin(lat, lng, label) {
     });
 
     document.getElementById("csvBtn").addEventListener("click", downloadCsv);
+
+document.getElementById("tabLeadsBtn")?.addEventListener("click", () => {
+  const wrap = document.querySelector(".table-wrap");
+  const addr = document.getElementById("addressesPanel");
+  if (wrap) wrap.style.display = "";
+  if (addr) addr.style.display = "none";
+});
+document.getElementById("tabAddressesBtn")?.addEventListener("click", () => {
+  const wrap = document.querySelector(".table-wrap");
+  const addr = document.getElementById("addressesPanel");
+  if (wrap) wrap.style.display = "none";
+  if (addr) addr.style.display = "";
+});
+document.getElementById("tableQuickSearch")?.addEventListener("input", (e) => {
+  const val = e.target.value || "";
+  if (leadsDataTable) {
+    leadsDataTable.search(val).draw();
+  }
+  const rows = document.querySelectorAll("#leadsBody tr");
+  rows.forEach((tr) => {
+    if (tr.querySelector(".empty-cell")) return;
+    tr.style.display = tr.textContent.toLowerCase().includes(val.toLowerCase()) ? "" : "none";
+  });
+});
+
     document.getElementById("logoutBtn").addEventListener("click", redirectToLogin);
 
     const savedUser = sessionStorage.getItem(USER_KEY);
@@ -752,5 +862,7 @@ document.addEventListener("input", (e) => {
 });
 
 </script>
+<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+<script src="https://cdn.datatables.net/1.13.8/js/jquery.dataTables.min.js"></script>
 </body>
 </html>
