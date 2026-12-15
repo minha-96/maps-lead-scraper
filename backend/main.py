@@ -959,6 +959,10 @@ async def _process_single_lead(
         }
 
 
+@app.get("/api/geocode")
+async def geocode_endpoint(q: str, _user: str = Depends(verify_auth)) -> dict[str, Any]:
+    return await _geocode_query(q)
+
 @app.get("/api/maps-config")
 async def get_maps_config() -> dict[str, str]:
     return {"googleMapsApiKey": os.getenv("GOOGLE_MAPS_API_KEY") or ""}
