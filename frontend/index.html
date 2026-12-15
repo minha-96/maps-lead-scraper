@@ -506,7 +506,7 @@ function updateMapPin(lat, lng, label) {
       });
       if (res.status === 401) {
         redirectToLogin();
-        throw new Error("Session expired. Redirecting to login...");
+        throw new Error("Session expired. Redirecting to login");
       }
       return res;
     }
@@ -744,7 +744,7 @@ function downloadCsv() {
       const searchBtn = document.getElementById("searchBtn");
       pinBtn.disabled = true;
       searchBtn.disabled = true;
-      setStatus("loading", `Locating "${loc}" on map...`);
+      setStatus("loading", `Locating "${loc}" on map`);
 
       try {
         const geo = await geocodeLocation(loc);
@@ -772,15 +772,15 @@ function downloadCsv() {
       const pinBtn = document.getElementById("pinBtn");
       searchBtn.disabled = true;
       pinBtn.disabled = true;
-      searchBtn.textContent = "Searching...";
+      searchBtn.textContent = "Searching";
       const startedAt = performance.now();
-      setStatus("loading", `Geocoding "${location}" and searching for "${query}"...`);
+      setStatus("loading", `Geocoding "${location}" and searching for "${query}"`);
 
       try {
         const geo = await geocodeLocation(location);
         updateMapPin(geo.lat, geo.lng, geo.display_name || location);
 
-        setStatus("loading", `Fetching leads around ${geo.display_name || location}...`);
+        setStatus("loading", `Fetching leads around ${geo.display_name || location}`);
         const res = await apiFetch("/api/search", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
