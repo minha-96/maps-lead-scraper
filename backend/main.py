@@ -4,6 +4,7 @@ QUERY_SYNONYMS = {
 }
 import asyncio
 import hashlib
+import json
 import hmac
 import math
 import os
