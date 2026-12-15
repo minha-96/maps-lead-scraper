@@ -149,7 +149,7 @@ class SearchRequest(BaseModel):
     lat: float | None = Field(default=None)
     lng: float | None = Field(default=None)
     radius_km: float = Field(default=10.0, ge=1.0, le=200.0)
-    limit: int = Field(default=25, ge=1, le=100)
+    limit: int | None = Field(default=None, ge=0)
     scrape_emails: bool = True
     only_with_website: bool = False
     only_with_email: bool = False
@@ -1001,7 +1001,7 @@ async def search_leads(
         leads = [item for item in leads if item.get("email")]
 
     return {
-        "leads": leads[: req.limit],
+        "leads": leads[: (req.limit or None)],
         "center": {"lat": lat, "lng": lng},
-        "total": len(leads[: req.limit]),
+        "total": len(leads[: (req.limit or None)]),
     }

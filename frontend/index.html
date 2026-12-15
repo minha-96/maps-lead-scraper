@@ -776,7 +776,8 @@ function downloadCsv() {
       const query = document.getElementById("queryInput").value.trim();
       const location = document.getElementById("locationInput").value.trim();
       const radiusKm = Number(document.getElementById("radiusInput").value) || 10;
-      const limit = Number(document.getElementById("limitInput").value) || 25;
+      const rawLimit = document.getElementById("limitInput").value.trim();
+      const limit = rawLimit && Number(rawLimit) > 0 ? Number(rawLimit) : null;
       const scrapeEmails = document.getElementById("scrapeEmailsCheck").checked;
       const onlyWithWebsite = document.getElementById("onlyWebsiteCheck").checked;
       const onlyWithEmail = document.getElementById("onlyEmailCheck").checked;
