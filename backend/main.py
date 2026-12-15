@@ -594,6 +594,10 @@ async def _google_places_search(
     return normalized[:target_limit]
 
 
+@app.get("/api/maps-config")
+async def get_maps_config() -> dict[str, str]:
+    return {"googleMapsApiKey": GOOGLE_MAPS_API_KEY or ""}
+
 @app.get("/api/geocode")
 async def geocode_location(
     q: str | None = None,

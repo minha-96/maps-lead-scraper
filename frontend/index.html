@@ -4,12 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>GlobeLeads — Lead Scraper</title>
-  <link
-    rel="stylesheet"
-    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
-    crossorigin=""
-  />
-  <style>
+<style>
     * { box-sizing: border-box; }
     body {
       margin: 0;
@@ -352,9 +347,7 @@
       </div>
     </section>
   </main>
-
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
-  <script>
+<script>
     const API_BASE = "https://maps-lead-scraper-9pbq.onrender.com";
     const TOKEN_KEY = "maps_scraper_token";
     const USER_KEY = "maps_scraper_user";
@@ -363,24 +356,122 @@
     let currentCoords = { lat: 12.9767936, lng: 77.590082 };
     let currentLeads = [];
 
-    const map = L.map("map").setView([currentCoords.lat, currentCoords.lng], 12);
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19,
-      attribution: "&copy; OpenStreetMap contributors"
-    }).addTo(map);
-    let marker = L.marker([currentCoords.lat, currentCoords.lng])
-      .addTo(map)
-      .bindPopup("Search Center");
-    let leadsLayer = L.layerGroup().addTo(map);
+    let gmap = null;
+let centerMarker = null;
+let infoWindow = null;
+let leadMarkers = [];
+let leafletMap = null;
+let leafletCenterMarker = null;
+let leadsLayer = null;
+let useGoogleMaps = false;
 
-    function updateMapPin(lat, lng, label) {
-      currentCoords = { lat: Number(lat), lng: Number(lng) };
-      map.setView([currentCoords.lat, currentCoords.lng], 12);
-      marker.setLatLng([currentCoords.lat, currentCoords.lng]);
-      if (label) marker.bindPopup(label).openPopup();
-      document.getElementById("coordsNote").textContent =
-        `Pinned map center: ${currentCoords.lat.toFixed(4)}, ${currentCoords.lng.toFixed(4)}`;
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function loadGoogleMapsScript(apiKey) {
+  return new Promise((resolve, reject) => {
+    if (window.google && window.google.maps) {
+      resolve(true);
+      return;
     }
+    const existing = document.querySelector("script[data-google-maps-js]");
+    if (existing) {
+      existing.addEventListener("load", () => resolve(true));
+      existing.addEventListener("error", () => reject(new Error("Google Maps failed to load")));
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}`;
+    script.async = true;
+    script.defer = true;
+    script.dataset.googleMapsJs = "1";
+    script.onload = () => resolve(true);
+    script.onerror = () => reject(new Error("Google Maps failed to load"));
+    document.head.appendChild(script);
+  });
+}
+
+async function initMapView() {
+  const center = { lat: Number(currentCoords.lat), lng: Number(currentCoords.lng) };
+  try {
+    const cfgRes = await apiFetch("/api/maps-config");
+    const cfg = await cfgRes.json().catch(() => ({}));
+    if (cfg && cfg.googleMapsApiKey) {
+      await loadGoogleMapsScript(cfg.googleMapsApiKey);
+      useGoogleMaps = true;
+      gmap = new google.maps.Map(document.getElementById("map"), {
+        center,
+        zoom: 12,
+        mapTypeControl: false,
+        streetViewControl: false,
+      });
+      infoWindow = new google.maps.InfoWindow();
+      centerMarker = new google.maps.Marker({
+        position: center,
+        map: gmap,
+        title: "Search Center",
+      });
+      centerMarker.addListener("click", () => {
+        infoWindow.setContent("<strong>Search Center</strong>");
+        infoWindow.open(gmap, centerMarker);
+      });
+      gmap.addListener("click", (e) => {
+        if (!e.latLng) return;
+        updateMapPin(e.latLng.lat(), e.latLng.lng(), "Pinned on map");
+      });
+      return;
+    }
+  } catch (_) {
+    // Fall back to Leaflet if Google Maps key/script is unavailable
+  }
+
+  leafletMap = L.map("map").setView([center.lat, center.lng], 12);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: "&copy; OpenStreetMap contributors",
+  }).addTo(leafletMap);
+  leafletCenterMarker = L.marker([center.lat, center.lng])
+    .addTo(leafletMap)
+    .bindPopup("Search Center");
+  leadsLayer = L.layerGroup().addTo(leafletMap);
+  leafletMap.on("click", (e) => {
+    updateMapPin(e.latLng.lat, e.latLng.lng, "Pinned on map");
+  });
+}
+
+initMapView();
+
+function updateMapPin(lat, lng, label) {
+  const numLat = Number(lat);
+  const numLng = Number(lng);
+  if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return;
+  currentCoords = { lat: numLat, lng: numLng };
+
+  if (useGoogleMaps && gmap && centerMarker) {
+    const pos = { lat: numLat, lng: numLng };
+    gmap.panTo(pos);
+    gmap.setZoom(12);
+    centerMarker.setPosition(pos);
+    if (label && infoWindow) {
+      infoWindow.setContent(`<strong>${escapeHtml(label)}</strong>`);
+      infoWindow.open(gmap, centerMarker);
+    }
+  } else if (leafletMap && leafletCenterMarker) {
+    leafletMap.setView([numLat, numLng], 12);
+    leafletCenterMarker.setLatLng([numLat, numLng]);
+    if (label) leafletCenterMarker.bindPopup(label).openPopup();
+  }
+
+  const note = document.getElementById("coordsNote");
+  if (note) {
+    note.textContent = `Pinned map center: ${currentCoords.lat.toFixed(4)}, ${currentCoords.lng.toFixed(4)}`;
+  }
+}
 
     function redirectToLogin() {
       sessionStorage.removeItem(TOKEN_KEY);
@@ -436,23 +527,60 @@
     }
 
     function plotLeadsOnMap(leads) {
-      leadsLayer.clearLayers();
-      const bounds = [[currentCoords.lat, currentCoords.lng]];
-      leads.forEach((row) => {
-        const lat = Number(row.lat ?? row.latitude);
-        const lng = Number(row.lng ?? row.longitude);
-        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
-        const name = escapeHtml(row.name || row.business_name || "Lead");
-        const addr = escapeHtml(row.address || "");
-        const phone = escapeHtml(row.phone || "");
-        const popup = `<strong>${name}</strong>${addr ? `<br>${addr}` : ""}${phone ? `<br>${phone}` : ""}`;
-        L.circleMarker([lat, lng], {
-          radius: 7,
-          color: "#1d4ed8",
-          fillColor: "#3b82f6",
-          fillOpacity: 0.9,
-          weight: 2
-        }).bindPopup(popup).addTo(leadsLayer);
+  if (useGoogleMaps && gmap) {
+    leadMarkers.forEach((m) => m.setMap(null));
+    leadMarkers = [];
+    const bounds = new google.maps.LatLngBounds();
+    bounds.extend({ lat: Number(currentCoords.lat), lng: Number(currentCoords.lng) });
+
+    (leads || []).forEach((row) => {
+      const lat = Number(row.lat ?? row.latitude);
+      const lng = Number(row.lng ?? row.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      const pos = { lat, lng };
+      const name = escapeHtml(row.business_name || row.name || "Lead");
+      const addr = escapeHtml(row.address || "");
+      const phone = escapeHtml(row.phone || "");
+      const markerObj = new google.maps.Marker({
+        position: pos,
+        map: gmap,
+        title: row.business_name || row.name || "Lead",
+      });
+      const content = `<strong>${name}</strong>${addr ? `<br>${addr}` : ""}${phone ? `<br>${phone}` : ""}`;
+      markerObj.addListener("click", () => {
+        if (infoWindow) {
+          infoWindow.setContent(content);
+          infoWindow.open(gmap, markerObj);
+        }
+      });
+      leadMarkers.push(markerObj);
+      bounds.extend(pos);
+    });
+
+    if (leadMarkers.length > 0) {
+      gmap.fitBounds(bounds);
+    }
+    return;
+  }
+
+  if (!leadsLayer) return;
+  leadsLayer.clearLayers();
+  const bounds = [[currentCoords.lat, currentCoords.lng]];
+  (leads || []).forEach((row) => {
+    const lat = Number(row.lat ?? row.latitude);
+    const lng = Number(row.lng ?? row.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    const name = escapeHtml(row.business_name || row.name || "Lead");
+    const addr = escapeHtml(row.address || "");
+    const phone = escapeHtml(row.phone || "");
+    const popup = `<strong>${name}</strong>${addr ? `<br>${addr}` : ""}${phone ? `<br>${phone}` : ""}`;
+    L.circleMarker([lat, lng], { radius: 7 }).addTo(leadsLayer).bindPopup(popup);
+    bounds.push([lat, lng]);
+  });
+  if (bounds.length > 1 && leafletMap) {
+    leafletMap.fitBounds(bounds, { padding: [24, 24] });
+  }
+}).bindPopup(popup).addTo(leadsLayer);
         bounds.push([lat, lng]);
       });
       if (bounds.length > 1) {
