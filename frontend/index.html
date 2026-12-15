@@ -316,7 +316,7 @@
           </label>
         </div>
 
-        <button id="searchBtn" class="btn btn-primary" type="submit">Find Leads</button>
+        <div style="display:flex;gap:8px;align-items:center;"><button id="searchBtn" class="btn btn-primary" type="submit" style="flex:1;">Find Leads</button><button id="pauseBtn" class="btn" type="button" style="display:none;">Pause</button></div>
         <div id="coordsNote" class="coords-note">Pinned map center: 12.9768, 77.5901</div>
       </form>
     </section>
@@ -645,7 +645,7 @@ function renderAddressesView(leads) {
     .join("");
 }
 
-function renderLeads(leads, elapsedSec = null) {
+function renderLeads(leads, elapsedSec = null, isStreaming = false) {
   currentLeads = Array.isArray(leads) ? leads : [];
   const tbody = document.getElementById("leadsBody");
   const title = document.getElementById("leadsTitle");
@@ -698,7 +698,7 @@ function renderLeads(leads, elapsedSec = null) {
     .join("");
 
   if (window.jQuery && window.jQuery.fn && window.jQuery.fn.DataTable && tableEl) {
-    leadsDataTable = window.jQuery(tableEl).DataTable({
+    leadsDataTable = if (!isStreaming) window.jQuery(tableEl).DataTable({
       pageLength: 25,
       order: [[0, "asc"]],
       retrieve: true,
@@ -795,14 +795,37 @@ function downloadCsv() {
         updateMapPin(geo.lat, geo.lng, geo.display_name || location);
 
         setStatus("loading", `Fetching leads around ${geo.display_name || location}`);
-        const res = await apiFetch("/api/search", {
+        const pauseBtn = document.getElementById("pauseBtn");
+      let isPaused = false;
+      const pauseBuffer = [];
+      let streamedLeads = [];
+      let lastPaint = 0;
+
+      if (pauseBtn) {
+        pauseBtn.style.display = "inline-flex";
+        pauseBtn.textContent = "Pause";
+        pauseBtn.onclick = () => {
+          isPaused = !isPaused;
+          pauseBtn.textContent = isPaused ? "Resume" : "Pause";
+          if (!isPaused && pauseBuffer.length) {
+            streamedLeads.push(...pauseBuffer.splice(0));
+            renderLeads(streamedLeads, null, true);
+            setStatus("loading", `${streamedLeads.length} found...`);
+          } else if (isPaused) {
+            setStatus("loading", `Paused at ${streamedLeads.length} found (${pauseBuffer.length} buffered)...`);
+          }
+        };
+      }
+
+      try {
+        const res = await apiFetch("/api/search-stream", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             query,
             location,
-            lat: geo.lat,
-            lng: geo.lng,
+            lat: pinnedLat,
+            lng: pinnedLng,
             radius_km: radiusKm,
             limit,
             scrape_emails: scrapeEmails,
@@ -810,14 +833,57 @@ function downloadCsv() {
             only_with_email: onlyWithEmail
           })
         });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          throw new Error(data.detail || "Search failed.");
+        if (!res.ok || !res.body) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || "Search stream failed.");
         }
 
-        const leads = Array.isArray(data) ? data : (data.leads || data.results || []);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let lineBuf = "";
+        renderLeads([], null, true);
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          lineBuf += decoder.decode(value, { stream: true });
+          const lines = lineBuf.split("\n");
+          lineBuf = lines.pop() || "";
+
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            const msg = JSON.parse(line);
+            if (msg.type === "meta" && msg.center) {
+              updateMapPin(msg.center.lat, msg.center.lng, location);
+            } else if (msg.type === "lead" && msg.lead) {
+              if (isPaused) {
+                pauseBuffer.push(msg.lead);
+                setStatus("loading", `Paused at ${streamedLeads.length} found (${pauseBuffer.length} buffered)...`);
+              } else {
+                streamedLeads.push(msg.lead);
+                const now = performance.now();
+                if (now - lastPaint > 180) {
+                  lastPaint = now;
+                  renderLeads(streamedLeads, null, true);
+                }
+                setStatus("loading", `${streamedLeads.length} found...`);
+              }
+            }
+          }
+        }
+
+        if (pauseBuffer.length) {
+          streamedLeads.push(...pauseBuffer.splice(0));
+        }
         const elapsed = ((performance.now() - startedAt) / 1000).toFixed(1);
-        renderLeads(leads, elapsed);
+        renderLeads(streamedLeads, elapsed, false);
+        setStatus("ok", `Completed: ${streamedLeads.length} leads found in ${elapsed}s.`);
+      } finally {
+        if (pauseBtn) {
+          pauseBtn.style.display = "none";
+          pauseBtn.onclick = null;
+        }
+      }
       } catch (err) {
         setStatus("error", err.message || "Search request failed.");
       } finally {

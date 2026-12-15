@@ -967,6 +967,71 @@ async def geocode_endpoint(q: str, _user: str = Depends(verify_auth)) -> dict[st
 async def get_maps_config() -> dict[str, str]:
     return {"googleMapsApiKey": os.getenv("GOOGLE_MAPS_API_KEY") or ""}
 
+
+@app.post("/api/search-stream")
+async def search_leads_stream(
+    req: SearchRequest,
+    request: Request,
+    _user: str = Depends(verify_auth),
+):
+    lat = req.lat
+    lng = req.lng
+    if lat is None or lng is None:
+        geo = await _geocode_query(req.location)
+        lat = geo["lat"]
+        lng = geo["lng"]
+
+    async def event_generator():
+        yield json.dumps({"type": "meta", "center": {"lat": lat, "lng": lng}}) + "\n"
+        places = await fetch_maps_places(
+            query=req.query,
+            location=req.location,
+            lat=lat,
+            lng=lng,
+            radius_km=req.radius_km,
+            limit=req.limit,
+        )
+        sem = asyncio.Semaphore(6)
+        tasks = [
+            asyncio.create_task(_process_single_lead(place, req.query, req.location, req.scrape_emails, sem))
+            for place in places
+        ]
+        seen = set()
+        emitted = 0
+        try:
+            for coro in asyncio.as_completed(tasks):
+                if await request.is_disconnected():
+                    break
+                item = await coro
+                if not item:
+                    continue
+                if req.only_with_website and not item.get("website"):
+                    continue
+                if req.only_with_email and not item.get("email"):
+                    continue
+                dedup_key = (
+                    item.get("place_id")
+                    or f"{(item.get('business_name') or '').strip().lower()}|{(item.get('address') or '').strip().lower()}"
+                )
+                if dedup_key in seen:
+                    continue
+                seen.add(dedup_key)
+                emitted += 1
+                yield json.dumps({"type": "lead", "lead": item, "total": emitted}) + "\n"
+                if req.limit and emitted >= req.limit:
+                    break
+        finally:
+            for t in tasks:
+                if not t.done():
+                    t.cancel()
+        yield json.dumps({"type": "done", "total": emitted}) + "\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
 @app.post("/api/search")
 async def search_leads(
     req: SearchRequest,
