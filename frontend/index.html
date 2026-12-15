@@ -266,6 +266,7 @@
 
 </style>
   <link rel="stylesheet" href="https://cdn.datatables.net/1.13.8/css/jquery.dataTables.min.css" />
+  <link rel="icon" href="data:,">
 </head>
 <body>
   <header class="topbar">
@@ -698,7 +699,7 @@ function renderLeads(leads, elapsedSec = null, isStreaming = false) {
     .join("");
 
   if (window.jQuery && window.jQuery.fn && window.jQuery.fn.DataTable && tableEl) {
-    leadsDataTable = if (!isStreaming) window.jQuery(tableEl).DataTable({
+    leadsDataTable = isStreaming ? null : window.jQuery(tableEl).DataTable({
       pageLength: 25,
       order: [[0, "asc"]],
       retrieve: true,
