@@ -959,6 +959,10 @@ async def _process_single_lead(
         }
 
 
+@app.get("/api/maps-config")
+async def get_maps_config() -> dict[str, str]:
+    return {"googleMapsApiKey": os.getenv("GOOGLE_MAPS_API_KEY") or ""}
+
 @app.post("/api/search")
 async def search_leads(
     req: SearchRequest,
