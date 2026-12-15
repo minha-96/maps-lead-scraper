@@ -443,6 +443,13 @@ async function initMapView() {
     // Fall back to Leaflet if Google Maps key/script is unavailable
   }
 
+  if (typeof window.L === "undefined") {
+    const mapEl = document.getElementById("map");
+    if (mapEl) {
+      mapEl.innerHTML = "<div style=\"padding:16px;color:#555;\">Map unavailable: Google Maps config/key not reachable on this host.</div>";
+    }
+    return;
+  }
   leafletMap = L.map("map").setView([center.lat, center.lng], 12);
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
