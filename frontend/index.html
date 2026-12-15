@@ -526,7 +526,23 @@ function updateMapPin(lat, lng, label) {
       return res;
     }
 
-    function setStatus(mode, message) {
+    
+function formatErrMsg(err, fallback = "Search request failed.") {
+  if (!err) return fallback;
+  if (typeof err === "string") return err;
+  if (err.message && typeof err.message === "string") return err.message;
+  if (err.detail) {
+    return typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail);
+  }
+  try {
+    const s = JSON.stringify(err);
+    return s && s !== "{}" ? s : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function setStatus(mode, message) {
       const banner = document.getElementById("statusBanner");
       banner.className = "status-banner";
       if (!mode) {
@@ -886,7 +902,7 @@ function downloadCsv() {
         }
       }
       } catch (err) {
-        setStatus("error", err.message || "Search request failed.");
+        setStatus("error", formatErrMsg(err, "Search request failed."));
       } finally {
         searchBtn.disabled = false;
         pinBtn.disabled = false;
