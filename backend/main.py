@@ -989,14 +989,12 @@ async def search_leads_stream(
             if lat is None or lng is None:
                 geo = await _geocode_query(req.location)
                 if not geo or geo.get("lat") is None or geo.get("lng") is None:
-                    yield json.dumps({"type": "error", "detail": f"Could not geocode location: {req.location}"}) + "
-"
+                    yield json.dumps({"type": "error", "detail": f"Could not geocode location: {req.location}"}) + "\n"
                     return
                 lat = geo["lat"]
                 lng = geo["lng"]
 
-            yield json.dumps({"type": "meta", "center": {"lat": lat, "lng": lng}}) + "
-"
+            yield json.dumps({"type": "meta", "center": {"lat": lat, "lng": lng}}) + "\n"
             places = await fetch_maps_places(
                 query=req.query,
                 location=req.location,
@@ -1029,15 +1027,12 @@ async def search_leads_stream(
                     continue
                 seen.add(dedup_key)
                 emitted += 1
-                yield json.dumps({"type": "lead", "lead": item, "total": emitted}) + "
-"
+                yield json.dumps({"type": "lead", "lead": item, "total": emitted}) + "\n"
                 if req.limit and emitted >= req.limit:
                     break
-            yield json.dumps({"type": "done", "total": emitted}) + "
-"
+            yield json.dumps({"type": "done", "total": emitted}) + "\n"
         except Exception as exc:
-            yield json.dumps({"type": "error", "detail": str(exc) or "Stream error"}) + "
-"
+            yield json.dumps({"type": "error", "detail": str(exc) or "Stream error"}) + "\n"
         finally:
             for t in tasks:
                 if not t.done():
