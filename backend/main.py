@@ -970,8 +970,8 @@ async def get_maps_config() -> dict[str, str]:
 
 @app.post("/api/search-stream")
 async def search_leads_stream(
-    req: SearchRequest,
     request: Request,
+    req: SearchRequest,
     _user: str = Depends(verify_auth),
 ):
     lat = req.lat
