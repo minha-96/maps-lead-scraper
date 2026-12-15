@@ -516,9 +516,19 @@ async def _google_places_search(
 ) -> list[dict[str, Any]]:
     if not GOOGLE_MAPS_API_KEY:
         return []
-    target_limit = max(1, min(int(limit or 25), 60))
-    text_query = f"{query} in {location}".strip() if location else query.strip()
+    unlimited_mode = limit is None or int(limit) <= 0
+    target_limit = 10000 if unlimited_mode else max(1, int(limit))
+    base_query = f"{query} in {location}".strip() if location else query.strip()
     radius_m = max(100.0, min(float(radius_km or 10.0) * 1000.0, 50000.0))
+
+    # Build search centers: primary point first, then grid cells if target_limit > 20
+    centers = [{"lat": float(lat), "lng": float(lng), "radius": radius_m}]
+    if target_limit > 20:
+        grid_cells = build_map_grid(float(lat), float(lng), min(float(radius_km or 10.0), 25.0), grid_size=3)
+        sub_radius = max(500.0, min(radius_m * 0.45, 25000.0))
+        for cell in grid_cells:
+            centers.append({"lat": float(cell["lat"]), "lng": float(cell["lng"]), "radius": sub_radius})
+
     headers = {
         "Content-Type": "application/json",
         "X-Goog-Api-Key": GOOGLE_MAPS_API_KEY,
@@ -530,343 +540,70 @@ async def _google_places_search(
     }
     normalized: list[dict[str, Any]] = []
     seen_keys: set[tuple[str, str]] = set()
-    page_token: str | None = None
 
     try:
-        async with httpx.AsyncClient(timeout=12.0) as client:
-            for _ in range(3):
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            for c in centers:
                 if len(normalized) >= target_limit:
                     break
-                payload: dict[str, Any] = {
-                    "textQuery": text_query,
-                    "maxResultCount": min(20, target_limit - len(normalized)),
-                    "locationBias": {
-                        "circle": {
-                            "center": {"latitude": float(lat), "longitude": float(lng)},
-                            "radius": radius_m,
-                        }
-                    },
-                }
-                if page_token:
-                    payload["pageToken"] = page_token
-                resp = await client.post(
-                    "https://places.googleapis.com/v1/places:searchText",
-                    headers=headers,
-                    json=payload,
-                )
-                if resp.status_code != 200:
-                    break
-                data = resp.json()
-                raw_places = data.get("places", []) or []
-                for item in raw_places:
-                    loc = item.get("location") or {}
-                    if "latitude" not in loc or "longitude" not in loc:
-                        continue
-                    display_name = ((item.get("displayName") or {}).get("text") or "").strip()
-                    if not display_name:
-                        continue
-                    addr = (item.get("formattedAddress") or "").strip()
-                    dedup_key = (display_name.lower(), addr.lower())
-                    if dedup_key in seen_keys:
-                        continue
-                    seen_keys.add(dedup_key)
-                    category = ((item.get("primaryTypeDisplayName") or {}).get("text") or query).strip()
-                    phone = item.get("nationalPhoneNumber") or item.get("internationalPhoneNumber") or ""
-                    normalized.append(
-                        {
-                            "business_name": display_name,
-                            "name": display_name,
-                            "category": category,
-                            "address": addr,
-                            "phone": phone,
-                            "website": item.get("websiteUri") or "",
-                            "lat": float(loc["latitude"]),
-                            "lng": float(loc["longitude"]),
-                        }
-                    )
+                page_token: str | None = None
+                for _ in range(3):
                     if len(normalized) >= target_limit:
                         break
-                page_token = data.get("nextPageToken")
-                if not page_token:
-                    break
+                    payload: dict[str, Any] = {
+                        "textQuery": base_query,
+                        "maxResultCount": min(20, target_limit - len(normalized)),
+                        "locationBias": {
+                            "circle": {
+                                "center": {"latitude": c["lat"], "longitude": c["lng"]},
+                                "radius": c["radius"],
+                            }
+                        },
+                    }
+                    if page_token:
+                        payload["pageToken"] = page_token
+                    resp = await client.post(
+                        "https://places.googleapis.com/v1/places:searchText",
+                        headers=headers,
+                        json=payload,
+                    )
+                    if resp.status_code != 200:
+                        break
+                    data = resp.json()
+                    for item in (data.get("places") or []):
+                        loc = item.get("location") or {}
+                        if "latitude" not in loc or "longitude" not in loc:
+                            continue
+                        display_name = ((item.get("displayName") or {}).get("text") or "").strip()
+                        if not display_name:
+                            continue
+                        addr = (item.get("formattedAddress") or "").strip()
+                        dedup_key = (display_name.lower(), addr.lower())
+                        if dedup_key in seen_keys:
+                            continue
+                        seen_keys.add(dedup_key)
+                        category = ((item.get("primaryTypeDisplayName") or {}).get("text") or query).strip()
+                        phone = item.get("nationalPhoneNumber") or item.get("internationalPhoneNumber") or ""
+                        normalized.append(
+                            {
+                                "business_name": display_name,
+                                "name": display_name,
+                                "category": category,
+                                "address": addr,
+                                "phone": phone,
+                                "website": item.get("websiteUri") or "",
+                                "lat": float(loc["latitude"]),
+                                "lng": float(loc["longitude"]),
+                            }
+                        )
+                        if len(normalized) >= target_limit:
+                            break
+                    page_token = data.get("nextPageToken")
+                    if not page_token:
+                        break
     except Exception:
         return normalized
     return normalized[:target_limit]
-
-
-@app.get("/api/maps-config")
-async def get_maps_config() -> dict[str, str]:
-    return {"googleMapsApiKey": GOOGLE_MAPS_API_KEY or ""}
-
-@app.get("/api/geocode")
-async def geocode_location(
-    q: str | None = None,
-    location: str | None = None,
-    _user: str = Depends(verify_auth),
-) -> dict[str, Any]:
-    target = (q or location or "").strip()
-    return await _geocode_query(target)
-
-
-async def _fetch_single_overpass(http_client: httpx.AsyncClient, endpoint: str, overpass_ql: str) -> list[dict[str, Any]]:
-    try:
-        resp = await http_client.post(
-            endpoint,
-            data={"data": overpass_ql},
-            headers={
-                "User-Agent": "GlobeLeads/1.0 (contact@example.com)",
-                "Accept": "application/json",
-            },
-        )
-        body_text = (resp.text or "").strip()
-        if resp.status_code == 200 and body_text.startswith("{"):
-            return resp.json().get("elements", []) or []
-    except Exception:
-        return []
-    return []
-
-
-async def _fetch_single_overpass(
-    http_client: httpx.AsyncClient, endpoint: str, overpass_ql: str
-) -> list[dict[str, Any]]:
-    try:
-        resp = await http_client.post(
-            endpoint,
-            data={"data": overpass_ql},
-            headers={
-                "User-Agent": "GlobeLeads/1.0 (contact@example.com)",
-                "Accept": "application/json",
-            },
-        )
-        body_text = (resp.text or "").strip()
-        if resp.status_code == 200 and body_text.startswith("{"):
-            return resp.json().get("elements", []) or []
-    except Exception:
-        return []
-    return []
-
-
-async def _run_overpass_query(overpass_ql: str) -> list[dict[str, Any]]:
-    async with httpx.AsyncClient(timeout=5.5) as http_client:
-        tasks = [
-            asyncio.create_task(_fetch_single_overpass(http_client, ep, overpass_ql))
-            for ep in OVERPASS_ENDPOINTS
-        ]
-        for done in asyncio.as_completed(tasks):
-            elements = await done
-            if elements:
-                for pending in tasks:
-                    if not pending.done():
-                        pending.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
-                return elements
-    return []
-
-async def _photon_fallback_places(
-    query: str,
-    location: str,
-    lat: float,
-    lng: float,
-    radius_km: float,
-    limit: int,
-    default_country: str,
-    grid_cells_count: int,
-) -> list[dict[str, Any]]:
-    q_lower = (query or "").strip().lower()
-    city_part = (location or "").split(",")[0].strip()
-    tokens = get_category_tokens(q_lower)
-    clean_category = format_clean_category(query)
-
-    search_terms: list[str] = []
-    if tokens:
-        search_terms.extend(list(tokens[:3]))
-    if q_lower and q_lower not in search_terms:
-        search_terms.append(q_lower)
-
-    headers = {
-        "User-Agent": "GlobeLeads/1.0 (minha@example.com)",
-        "Accept": "application/json",
-    }
-
-    strict_matches: list[dict[str, Any]] = []
-    seen: set[str] = set()
-
-    async with httpx.AsyncClient(timeout=8.0, headers=headers, follow_redirects=True) as http_client:
-        for term in search_terms:
-            try:
-                resp = await http_client.get(
-                    "https://photon.komoot.io/api/",
-                    params={"q": term, "lat": lat, "lon": lng, "limit": 50},
-                )
-                if resp.status_code != 200:
-                    continue
-                features = (resp.json() or {}).get("features") or []
-            except Exception:
-                continue
-
-            for idx, feat in enumerate(features):
-                props = feat.get("properties") or {}
-                coords = (feat.get("geometry") or {}).get("coordinates") or []
-                if len(coords) < 2:
-                    continue
-                el_lng, el_lat = float(coords[0]), float(coords[1])
-
-                name = (props.get("name") or "").strip()
-                if not name or name.lower() == city_part.lower():
-                    continue
-                if haversine_km(lat, lng, el_lat, el_lng) > radius_km:
-                    continue
-
-                key = name.lower()
-                if key in seen:
-                    continue
-                seen.add(key)
-
-                osm_val = str(props.get("osm_value") or "").strip()
-                ptype = str(props.get("type") or "").strip()
-                if ptype.lower() in NOISE_TYPES or osm_val.lower() in NOISE_TYPES:
-                    continue
-                sub_niche = osm_val or ptype or clean_category
-                if is_excluded_niche(query, sub_niche, name):
-                    continue
-                if not matches_query_relevance(query, name, sub_niche, ptype):
-                    continue
-
-                addr_parts = [
-                    props.get("street"),
-                    props.get("city") or props.get("district") or props.get("state"),
-                    props.get("country") or default_country,
-                ]
-                address = ", ".join(p.strip() for p in addr_parts if p and str(p).strip()) or location
-                country = (props.get("country") or default_country or "").strip()
-
-                strict_matches.append(
-                    {
-                        "place_id": f"pho_{props.get('osm_id', idx + 1)}",
-                        "name": name,
-                        "business_name": name,
-                        "category": clean_category,
-                        "sub_niche": sub_niche,
-                        "email": "",
-                        "phone": "",
-                        "website": "",
-                        "address": address,
-                        "country": country,
-                        "lat": round(el_lat, 6),
-                        "lng": round(el_lng, 6),
-                        "latitude": round(el_lat, 6),
-                        "longitude": round(el_lng, 6),
-                        "maps_url": f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}",
-                        "rating": 0.0,
-                        "location_searched": location,
-                        "grid_cells_count": grid_cells_count,
-                    }
-                )
-
-            if len(strict_matches) >= limit:
-                break
-
-    return strict_matches[:limit]
-
-
-async def _nominatim_fallback_places(
-    query: str,
-    location: str,
-    lat: float,
-    lng: float,
-    radius_km: float,
-    limit: int,
-    default_country: str,
-    grid_cells_count: int,
-) -> list[dict[str, Any]]:
-    city_part = (location or "").split(",")[0].strip()
-    clean_category = format_clean_category(query)
-    queries_to_try = [f"{query} in {city_part}".strip() if city_part else query]
-    if location and f"{query} in {location}".strip() not in queries_to_try:
-        queries_to_try.append(f"{query} in {location}".strip())
-
-    headers = {
-        "User-Agent": "GlobeLeads/1.0 (minha@example.com)",
-        "Referer": "https://maps-lead-scraper.minharafeek96.workers.dev/",
-        "Accept": "application/json",
-    }
-
-    items: list[dict[str, Any]] = []
-    async with httpx.AsyncClient(timeout=8.0, headers=headers, follow_redirects=True) as http_client:
-        for search_q in queries_to_try:
-            try:
-                resp = await http_client.get(
-                    "https://nominatim.openstreetmap.org/search",
-                    params={
-                        "q": search_q,
-                        "format": "jsonv2",
-                        "addressdetails": 1,
-                        "limit": min(max(limit, 10), 40),
-                    },
-                )
-                if resp.status_code == 200:
-                    items = resp.json()
-                    if items:
-                        break
-            except Exception:
-                continue
-
-    out: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for idx, item in enumerate(items):
-        name = (item.get("name") or (item.get("display_name") or "").split(",")[0]).strip()
-        if not name:
-            continue
-        el_lat = float(item["lat"])
-        el_lng = float(item["lon"])
-        if haversine_km(lat, lng, el_lat, el_lng) > radius_km:
-            continue
-        key = name.lower()
-        if key in seen:
-            continue
-        seen.add(key)
-
-        item_class = str(item.get("class") or "").strip().lower()
-        item_type = str(item.get("type") or "").strip().lower()
-        if item_class in NOISE_TYPES or item_type in NOISE_TYPES:
-            continue
-
-        sub_niche = str(item.get("type") or clean_category).strip()
-        if is_excluded_niche(query, sub_niche, name):
-            continue
-        if not matches_query_relevance(query, name, sub_niche, item_type):
-            continue
-
-        addr_obj = item.get("address") or {}
-        country = addr_obj.get("country") or default_country
-        address = item.get("display_name") or location
-        out.append(
-            {
-                "place_id": f"nom_{item.get('place_id', idx + 1)}",
-                "name": name,
-                "business_name": name,
-                "category": clean_category,
-                "sub_niche": sub_niche,
-                "email": "",
-                "phone": "",
-                "website": "",
-                "address": address,
-                "country": country,
-                "lat": round(el_lat, 6),
-                "lng": round(el_lng, 6),
-                "latitude": round(el_lat, 6),
-                "longitude": round(el_lng, 6),
-                "maps_url": f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}",
-                "rating": 0.0,
-                "location_searched": location,
-                "grid_cells_count": grid_cells_count,
-            }
-        )
-        if len(out) >= limit:
-            break
-
-    return out
-
 
 async def fetch_maps_places(
     query: str,
