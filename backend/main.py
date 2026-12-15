@@ -479,6 +479,99 @@ async def _geocode_query(q: str) -> dict[str, Any]:
     raise HTTPException(status_code=404, detail="Location not found on map")
 
 
+
+GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
+
+
+async def _google_geocode(query_text: str) -> dict[str, Any] | None:
+    if not GOOGLE_MAPS_API_KEY or not query_text.strip():
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(
+                "https://maps.googleapis.com/maps/api/geocode/json",
+                params={"address": query_text.strip(), "key": GOOGLE_MAPS_API_KEY},
+            )
+            data = resp.json()
+            if data.get("status") == "OK" and data.get("results"):
+                first = data["results"][0]
+                loc = first["geometry"]["location"]
+                return {
+                    "lat": float(loc["lat"]),
+                    "lng": float(loc["lng"]),
+                    "display_name": first.get("formatted_address", query_text.strip()),
+                }
+    except Exception:
+        return None
+    return None
+
+
+async def _google_places_search(
+    query: str,
+    location: str,
+    lat: float,
+    lng: float,
+    radius_km: float,
+    limit: int,
+) -> list[dict[str, Any]]:
+    if not GOOGLE_MAPS_API_KEY:
+        return []
+    text_query = f"{query} in {location}".strip() if location else query.strip()
+    radius_m = max(100.0, min(float(radius_km or 10.0) * 1000.0, 50000.0))
+    headers = {
+        "Content-Type": "application/json",
+        "X-Goog-Api-Key": GOOGLE_MAPS_API_KEY,
+        "X-Goog-FieldMask": (
+            "places.displayName,places.formattedAddress,places.location,"
+            "places.nationalPhoneNumber,places.internationalPhoneNumber,"
+            "places.websiteUri,places.primaryTypeDisplayName"
+        ),
+    }
+    payload = {
+        "textQuery": text_query,
+        "maxResultCount": min(max(int(limit or 20), 1), 20),
+        "locationBias": {
+            "circle": {
+                "center": {"latitude": float(lat), "longitude": float(lng)},
+                "radius": radius_m,
+            }
+        },
+    }
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as client:
+            resp = await client.post(
+                "https://places.googleapis.com/v1/places:searchText",
+                headers=headers,
+                json=payload,
+            )
+            if resp.status_code != 200:
+                return []
+            raw_places = resp.json().get("places", []) or []
+    except Exception:
+        return []
+
+    normalized: list[dict[str, Any]] = []
+    for item in raw_places:
+        loc = item.get("location") or {}
+        if "latitude" not in loc or "longitude" not in loc:
+            continue
+        display_name = (item.get("displayName") or {}).get("text") or ""
+        category = (item.get("primaryTypeDisplayName") or {}).get("text") or query
+        phone = item.get("nationalPhoneNumber") or item.get("internationalPhoneNumber") or ""
+        normalized.append(
+            {
+                "name": display_name,
+                "category": category,
+                "address": item.get("formattedAddress") or "",
+                "phone": phone,
+                "website": item.get("websiteUri") or "",
+                "lat": float(loc["latitude"]),
+                "lng": float(loc["longitude"]),
+            }
+        )
+    return normalized
+
+
 @app.get("/api/geocode")
 async def geocode_location(
     q: str | None = None,
