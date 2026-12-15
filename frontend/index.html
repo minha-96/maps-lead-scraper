@@ -286,6 +286,7 @@
           <div>
             <label for="radiusInput">Radius (km)</label>
             <input id="radiusInput" type="number" min="1" max="200" step="1" value="10" />
+<div id="diameterNote" class="coords-note">Diameter: 20 km</div>
           </div>
           <div>
             <label for="limitInput">Max Leads</label>
@@ -734,6 +735,22 @@ function updateMapPin(lat, lng, label) {
     if (savedUser) {
       document.getElementById("userLabel").textContent = `Signed in as ${savedUser}`;
     }
-  </script>
+  
+function syncDiameterNote() {
+  const note = document.getElementById("diameterNote");
+  const radiusInput = document.querySelector('input[id*="radius" i], input[name*="radius" i]');
+  if (!note || !radiusInput) return;
+  const r = parseFloat(radiusInput.value);
+  const diam = Number.isFinite(r) && r > 0 ? r * 2 : 0;
+  note.textContent = `Diameter: ${diam} km`;
+}
+document.addEventListener("DOMContentLoaded", syncDiameterNote);
+document.addEventListener("input", (e) => {
+  if (e.target && /radius/i.test(e.target.id || e.target.name || "")) {
+    syncDiameterNote();
+  }
+});
+
+</script>
 </body>
 </html>
