@@ -35,7 +35,13 @@ app = FastAPI(title="GlobeLeads API")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "https://maps-lead-scraper.minharafeek96.workers.dev",
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -974,31 +980,37 @@ async def search_leads_stream(
     req: SearchRequest,
     _user: str = Depends(verify_auth),
 ):
-    lat = req.lat
-    lng = req.lng
-    if lat is None or lng is None:
-        geo = await _geocode_query(req.location)
-        lat = geo["lat"]
-        lng = geo["lng"]
-
     async def event_generator():
-        yield json.dumps({"type": "meta", "center": {"lat": lat, "lng": lng}}) + "\n"
-        places = await fetch_maps_places(
-            query=req.query,
-            location=req.location,
-            lat=lat,
-            lng=lng,
-            radius_km=req.radius_km,
-            limit=req.limit,
-        )
-        sem = asyncio.Semaphore(6)
-        tasks = [
-            asyncio.create_task(_process_single_lead(place, req.query, req.location, req.scrape_emails, sem))
-            for place in places
-        ]
-        seen = set()
         emitted = 0
+        tasks = []
         try:
+            lat = req.lat
+            lng = req.lng
+            if lat is None or lng is None:
+                geo = await _geocode_query(req.location)
+                if not geo or geo.get("lat") is None or geo.get("lng") is None:
+                    yield json.dumps({"type": "error", "detail": f"Could not geocode location: {req.location}"}) + "
+"
+                    return
+                lat = geo["lat"]
+                lng = geo["lng"]
+
+            yield json.dumps({"type": "meta", "center": {"lat": lat, "lng": lng}}) + "
+"
+            places = await fetch_maps_places(
+                query=req.query,
+                location=req.location,
+                lat=lat,
+                lng=lng,
+                radius_km=req.radius_km,
+                limit=req.limit,
+            )
+            sem = asyncio.Semaphore(6)
+            tasks = [
+                asyncio.create_task(_process_single_lead(place, req.query, req.location, req.scrape_emails, sem))
+                for place in places
+            ]
+            seen = set()
             for coro in asyncio.as_completed(tasks):
                 if await request.is_disconnected():
                     break
@@ -1017,20 +1029,26 @@ async def search_leads_stream(
                     continue
                 seen.add(dedup_key)
                 emitted += 1
-                yield json.dumps({"type": "lead", "lead": item, "total": emitted}) + "\n"
+                yield json.dumps({"type": "lead", "lead": item, "total": emitted}) + "
+"
                 if req.limit and emitted >= req.limit:
                     break
+            yield json.dumps({"type": "done", "total": emitted}) + "
+"
+        except Exception as exc:
+            yield json.dumps({"type": "error", "detail": str(exc) or "Stream error"}) + "
+"
         finally:
             for t in tasks:
                 if not t.done():
                     t.cancel()
-        yield json.dumps({"type": "done", "total": emitted}) + "\n"
 
     return StreamingResponse(
         event_generator(),
         media_type="application/x-ndjson",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
 
 @app.post("/api/search")
 async def search_leads(
