@@ -702,7 +702,19 @@ function downloadCsv() {
   const quote = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const lines = [
     cols.join(","),
-    ...currentLeads.map((row, idx) =>
+      ...currentLeads.map((item, idx) => {
+        const record = {
+          serial: idx + 1,
+          name: item.business_name || item.name || "",
+          category: item.category || "",
+          phone: item.phone || "",
+          email: item.email || "",
+          website: item.website || "",
+          address: item.address || "",
+          google_maps_url: buildGoogleMapsLink(item),
+        };
+        return cols.map((c) => quote(record[c] ?? "")).join(",");
+      })
       [
         idx + 1,
         row.business_name || row.name || "",
