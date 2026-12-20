@@ -503,8 +503,40 @@ async def _google_places_fallback(
                 print(f"[places-fallback] status={data.get('status')} msg={data.get('error_message')}")
                 return []
 
+            raw_items = (data.get("results") or [])[:limit]
+            detail_sem = asyncio.Semaphore(6)
+
+            async def _fetch_details(pid: str) -> dict[str, str]:
+                if not pid:
+                    return {"website": "", "phone": ""}
+                async with detail_sem:
+                    try:
+                        d_resp = await http_client.get(
+                            "https://maps.googleapis.com/maps/api/place/details/json",
+                            params={
+                                "place_id": pid,
+                                "fields": "website,formatted_phone_number,international_phone_number",
+                                "key": api_key,
+                            },
+                        )
+                        if d_resp.status_code != 200:
+                            return {"website": "", "phone": ""}
+                        result = (d_resp.json() or {}).get("result") or {}
+                        website = (result.get("website") or "").strip()
+                        phone = (
+                            result.get("international_phone_number")
+                            or result.get("formatted_phone_number")
+                            or ""
+                        ).strip()
+                        return {"website": website, "phone": phone}
+                    except Exception:
+                        return {"website": "", "phone": ""}
+
+            place_ids = [(item.get("place_id") or "").strip() for item in raw_items]
+            details_list = await asyncio.gather(*[_fetch_details(pid) for pid in place_ids])
+
             out: list[dict[str, Any]] = []
-            for item in (data.get("results") or [])[:limit]:
+            for item, details in zip(raw_items, details_list):
                 name = (item.get("name") or "").strip()
                 if not name:
                     continue
@@ -519,16 +551,19 @@ async def _google_places_fallback(
                     (t for t in types if t not in ("point_of_interest", "establishment")),
                     query,
                 )
-                place_id = item.get("place_id") or ""
+                place_id = (item.get("place_id") or "").strip()
+                website = details["website"]
+                if website and not website.startswith(("http://", "https://")):
+                    website = f"https://{website}"
 
                 out.append({
                     "place_id": f"gplaces_{place_id}" if place_id else f"gplaces_{len(out) + 1}",
                     "business_name": name,
-                    "category": query,
+                    "category": "shopping mall" if query.strip().lower() == "mall" else query,
                     "sub_niche": sub_niche,
                     "email": "",
-                    "phone": "",
-                    "website": "",
+                    "phone": details["phone"],
+                    "website": website,
                     "address": address,
                     "country": country,
                     "latitude": round(el_lat, 6),
@@ -634,7 +669,7 @@ async def fetch_maps_places(
         record = {
             "place_id": f"osm_{el.get('type', 'n')}_{el.get('id', len(strict_results) + len(relaxed_results) + 1)}",
             "business_name": name,
-            "category": query,
+            "category": "shopping mall" if query.strip().lower() == "mall" else query,
             "sub_niche": sub_niche,
             "email": email,
             "phone": phone,
@@ -844,9 +879,14 @@ async def _process_single_place(place: dict[str, Any], req: ScrapeRequest, sem: 
                 lead_score=fallback_score,
             )
 
+        category_val = place.get("category") or req.query
+        if str(category_val).strip().lower() == "mall":
+            category_val = "shopping mall"
+
         lead = {
             **place,
             "business_name": business_name,
+            "category": category_val,
             "email": place.get("email") or (enriched.emails[0] if enriched.emails else ""),
             "phone": place.get("phone") or (enriched.phones[0] if enriched.phones else ""),
             "website": website or enriched.website or "",
