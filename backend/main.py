@@ -480,7 +480,7 @@ async def _clean_phone_value(val):
 BAD_MALL_NICHES = {"suburb", "quarter", "residential", "primary", "secondary", "tertiary", "construction", "administrative", "city", "town", "village", "hamlet", "road", "unclassified"}
 
 
-def _google_places_fallback(
+async def _google_places_fallback(
     query: str,
     location: str,
     lat: float,
