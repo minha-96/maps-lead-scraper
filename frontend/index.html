@@ -891,7 +891,7 @@
           return;
         } catch (err) {
           console.error("Google Maps init failed:", err);
-          configError = err?.message || "Google Maps failed to initialize";
+          configError = err?.message || "Failed to fetch /api/maps-config";
         }
       }
 
@@ -1084,3 +1084,4 @@
   </script>
 </body>
 </html>
+
