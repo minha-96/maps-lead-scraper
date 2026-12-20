@@ -468,7 +468,19 @@ async def _photon_fallback_places(
     return chosen[:limit]
 
 
-async def _google_places_fallback(
+async def _clean_phone_value(val):
+    if not val:
+        return None
+    s = str(val).strip()
+    if re.fullmatch(r"\d{4}[-/]\d{2}[-/]\d{2}|\d{2}[-/]\d{2}[-/]\d{4}", s):
+        return None
+    return s
+
+
+BAD_MALL_NICHES = {"suburb", "quarter", "residential", "primary", "secondary", "tertiary", "construction", "administrative", "city", "town", "village", "hamlet", "road", "unclassified"}
+
+
+def _google_places_fallback(
     query: str,
     location: str,
     lat: float,
