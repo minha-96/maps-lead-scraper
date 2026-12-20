@@ -870,7 +870,7 @@
       if (!apiKey) {
         try {
           const cfgRes = await apiFetch("/api/maps-config");
-          if (!cfgRes.ok) configError = `Maps config returned HTTP ${cfgRes.status}`;
+          if (!cfgRes || cfgRes.ok === false) configError = `Maps config returned HTTP ${cfgRes?.status ?? "error"}`;
           else {
             const cfg = (cfgRes && typeof cfgRes.json === "function") ? await cfgRes.json().catch(() => ({})) : {};
             apiKey = (cfg?.googleMapsApiKey || cfg?.apiKey || cfg?.api_key || "").trim();
@@ -1097,7 +1097,7 @@ function renderLeads(leads, append = false, shouldPlot = true) {
           body: JSON.stringify({ query, location, lat: currentCoords.lat, lng: currentCoords.lng, radius_km: radiusKm, limit, scrape_emails: scrapeEmails, only_website: onlyWebsite, only_email: onlyEmail }),
         });
         const data = (res && typeof res.json === "function") ? await res.json().catch(() => ({})) : (res && typeof res === "object" ? res : {});
-        if (!res.ok) throw new Error(data.detail || `Search failed (${res.status})`);
+        if (!res) throw new Error("No response from server."); if (res.ok === false) throw new Error(data.detail || `Search failed (${res.status ?? "error"})`);
         const leads = Array.isArray(data.leads) ? data.leads : Array.isArray(data) ? data : [];
         renderLeads(leads, false, true);
         saveSearchToHistory({ query, location, lat: currentCoords.lat, lng: currentCoords.lng, radiusKm, leads });
@@ -1149,6 +1149,7 @@ pauseBtn?.addEventListener("click", () => {
 </script>
 </body>
 </html>
+
 
 
 
