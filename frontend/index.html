@@ -923,6 +923,110 @@
     document.getElementById("radiusInput").addEventListener("input", syncDiameterNote);
     syncDiameterNote();
     updateHistoryBadge();
+async function initMapView() {
+  const mapEl = document.getElementById("map");
+  if (!mapEl) return;
+  const center = { lat: Number(currentCoords.lat), lng: Number(currentCoords.lng) };
+  let apiKey = (localStorage.getItem(MAPS_KEY_STORAGE) || "").trim();
+
+  if (!apiKey) {
+    try {
+      const res = await apiFetch("/api/maps-config");
+      if (res.ok) {
+        const cfg = await res.json().catch(() => ({}));
+        apiKey = (cfg?.googleMapsApiKey || cfg?.apiKey || cfg?.api_key || "").trim();
+      }
+    } catch (_) {}
+  }
+
+  if (!apiKey) {
+    setStatus("error", "No Google Maps API key found. Add one in Settings or /api/maps-config.");
+    return;
+  }
+
+  await new Promise((resolve, reject) => {
+    if (window.google?.maps) return resolve(true);
+    const existing = document.querySelector("script[data-google-maps-js]");
+    if (existing) {
+      existing.addEventListener("load", () => resolve(true), { once: true });
+      existing.addEventListener("error", reject, { once: true });
+      return;
+    }
+    const s = document.createElement("script");
+    s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}`;
+    s.async = true;
+    s.defer = true;
+    s.dataset.googleMapsJs = "1";
+    s.onload = () => resolve(true);
+    s.onerror = reject;
+    document.head.appendChild(s);
+  }).catch(() => {
+    setStatus("error", "Google Maps failed to load.");
+  });
+
+  if (!window.google?.maps) return;
+  gmap = new google.maps.Map(mapEl, { center, zoom: 12, mapTypeControl: false, streetViewControl: false });
+  infoWindow = new google.maps.InfoWindow();
+  new google.maps.Marker({ position: center, map: gmap, title: "Search center" });
+}
+
+document.getElementById("searchForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const query = document.getElementById("queryInput").value.trim();
+  const location = document.getElementById("locationInput").value.trim();
+  const radius_km = Number(document.getElementById("radiusInput").value) || 10;
+  const limit = Number(document.getElementById("limitInput").value) || 25;
+  const scrape_emails = document.getElementById("scrapeEmailsCheck").checked;
+  const only_website = document.getElementById("onlyWebsiteCheck").checked;
+  const only_email = document.getElementById("onlyEmailCheck").checked;
+
+  setStatus("loading", `Searching "${query}" in ${location}...`);
+  try {
+    const res = await apiFetch("/api/scrape", {
+      method: "POST",
+      body: JSON.stringify({
+        query, location,
+        lat: currentCoords.lat, lng: currentCoords.lng,
+        radius_km, limit, scrape_emails, only_website, only_email,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.detail || `HTTP ${res.status}`);
+
+    const leads = Array.isArray(data.leads) ? data.leads : [];
+    renderLeads(leads);
+    toggleSheet(true);
+
+    const history = getSearchHistory();
+    history.unshift({
+      id: Date.now(), query, location, lat: currentCoords.lat, lng: currentCoords.lng,
+      radiusKm: radius_km, timestamp: new Date().toISOString(), resultsCount: leads.length, leads,
+    });
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 50)));
+    updateHistoryBadge();
+    setStatus("ok", `Found ${leads.length} leads.`);
+  } catch (err) {
+    setStatus("error", err?.message || "Failed to fetch");
+  }
+});
+
+document.getElementById("csvBtn")?.addEventListener("click", () => {
+  if (!currentLeads.length) return;
+  const cols = ["name", "category", "phone", "email", "website", "address", "maps_url"];
+  const csv = [
+    cols.join(","),
+    ...currentLeads.map((r) => cols.map((c) => `"${String(r[c] ?? "").replace(/"/g, '""')}"`).join(",")),
+  ].join("\n");
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "globeleads.csv";
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+initMapView();
   </script>
 </body>
 </html>
