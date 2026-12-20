@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 import httpx
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from google import genai
@@ -774,11 +774,68 @@ async def _process_single_place(place: dict[str, Any], req: ScrapeRequest, sem: 
         return {k: lead.get(k, "") for k in req.selected_fields if k in lead}
 
 
+async def _google_places_fallback(
+    query: str,
+    location: str,
+    lat: float,
+    lng: float,
+    radius_km: float,
+    limit: int,
+    api_key: str,
+) -> list[dict[str, Any]]:
+    if not api_key:
+        return []
+    radius_m = max(100, min(50000, int(radius_km * 1000)))
+    text_query = f"{query} in {location}".strip() if location else query
+    params = {
+        "query": text_query,
+        "location": f"{lat},{lng}",
+        "radius": radius_m,
+        "key": api_key,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=4.0)) as client:
+            resp = await client.get("https://maps.googleapis.com/maps/api/place/textsearch/json", params=params)
+            if resp.status_code != 200:
+                return []
+            data = resp.json() or {}
+            if data.get("status") not in ("OK", "ZERO_RESULTS"):
+                print(f"[places-fallback] status={data.get('status')} msg={data.get('error_message')}")
+                return []
+            out: list[dict[str, Any]] = []
+            for item in (data.get("results") or [])[:limit]:
+                loc = (item.get("geometry") or {}).get("location") or {}
+                out.append({
+                    "name": item.get("name", ""),
+                    "address": item.get("formatted_address", ""),
+                    "lat": loc.get("lat", lat),
+                    "lng": loc.get("lng", lng),
+                    "rating": item.get("rating"),
+                    "place_id": item.get("place_id", ""),
+                    "types": item.get("types") or [],
+                    "website": "",
+                    "phone": "",
+                })
+            return out
+    except Exception as exc:
+        print(f"[places-fallback] error: {type(exc).__name__}: {exc}")
+        return []
+
 @app.post("/api/scrape")
-async def scrape_leads(req: ScrapeRequest, _: str = Depends(verify_auth)) -> dict[str, Any]:
+async def scrape_leads(req: ScrapeRequest, request: Request, _: str = Depends(verify_auth)) -> dict[str, Any]:
     places = await fetch_maps_places(
         req.query, req.location, req.lat, req.lng, req.radius_km, req.limit
     )
+    if not places:
+        maps_key = (
+            request.headers.get("x-maps-api-key")
+            or os.getenv("GOOGLE_MAPS_API_KEY")
+            or os.getenv("MAPS_API_KEY")
+            or ""
+        ).strip()
+        places = await _google_places_fallback(
+            req.query, req.location, req.lat, req.lng, req.radius_km, req.limit, maps_key
+        )
     sem = asyncio.Semaphore(6)
     processed = await asyncio.gather(*[_process_single_place(p, req, sem) for p in places])
     results = [r for r in processed if r is not None]
@@ -809,3 +866,4 @@ async def export_csv(job_id: str, _: str = Depends(verify_auth)) -> StreamingRes
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="leads_{job_id[:8]}.csv"'},
     )
+
