@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -658,15 +658,40 @@
       if (el) el.textContent = `Diameter: ${r * 2} km`;
     }
 
-    // ---------- Navigation Tabs ----------
+    function getToken() { return localStorage.getItem(TOKEN_KEY) || ""; }
+    function getUser() {
+      try { return JSON.parse(localStorage.getItem(USER_KEY) || "null"); } catch { return null; }
+    }
+    function logout() {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(USER_KEY);
+      window.location.href = LOGIN_PAGE;
+    }
+
+    async function apiFetch(path, options = {}) {
+      const headers = new Headers(options.headers || {});
+      const token = getToken();
+      if (token && !headers.has("Authorization")) headers.set("Authorization", `Bearer ${token}`);
+      const customKey = (localStorage.getItem(MAPS_KEY_STORAGE) || "").trim();
+      if (customKey && !headers.has("X-Maps-Api-Key")) headers.set("X-Maps-Api-Key", customKey);
+      if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
+        headers.set("Content-Type", "application/json");
+      }
+      const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+      if (res.status === 401) {
+        logout();
+        throw new Error("Session expired. Please sign in again.");
+      }
+      return res;
+    }
+
+    document.getElementById("logoutBtn").addEventListener("click", logout);
+
     function switchView(viewId) {
       document.querySelectorAll(".view-panel").forEach((el) => el.classList.remove("active"));
-      document.querySelectorAll(".nav-btn").forEach((btn) => {
-        btn.classList.toggle("active", btn.dataset.view === viewId);
-      });
+      document.querySelectorAll(".nav-btn").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === viewId));
       const target = document.getElementById(viewId);
       if (target) target.classList.add("active");
-
       if (viewId === "view-history") renderHistory();
       if (viewId === "view-usage") renderUsage();
       if (viewId === "view-settings") loadSettingsUI();
@@ -676,32 +701,19 @@
       btn.addEventListener("click", () => switchView(btn.dataset.view));
     });
 
-    // ---------- Saved Search History ----------
     function getSearchHistory() {
-      try {
-        return JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]");
-      } catch {
-        return [];
-      }
+      try { return JSON.parse(localStorage.getItem(HISTORY_KEY) || "[]"); } catch { return []; }
     }
-
     function updateHistoryBadge() {
       const badge = document.getElementById("historyCountBadge");
       if (badge) badge.textContent = getSearchHistory().length;
     }
-
     function saveSearchToHistory(entry) {
       const history = getSearchHistory();
       history.unshift({
-        id: Date.now(),
-        query: entry.query,
-        location: entry.location,
-        lat: entry.lat,
-        lng: entry.lng,
-        radiusKm: entry.radiusKm,
-        timestamp: new Date().toISOString(),
-        resultsCount: entry.leads.length,
-        leads: entry.leads,
+        id: Date.now(), query: entry.query, location: entry.location,
+        lat: entry.lat, lng: entry.lng, radiusKm: entry.radiusKm,
+        timestamp: new Date().toISOString(), resultsCount: entry.leads.length, leads: entry.leads,
       });
       if (history.length > 50) history.length = 50;
       localStorage.setItem(HISTORY_KEY, JSON.stringify(history));
@@ -712,28 +724,24 @@
       const container = document.getElementById("historyList");
       const history = getSearchHistory();
       updateHistoryBadge();
-
       if (!history.length) {
         container.innerHTML = `<div class="empty-cell">No saved searches yet. Run a search to see it here.</div>`;
         return;
       }
-
-      container.innerHTML = history
-        .map((item) => {
-          const dateStr = new Date(item.timestamp).toLocaleString();
-          return `<div class="history-item">
-            <div>
-              <strong>${escapeHtml(item.query)}</strong> in <strong>${escapeHtml(item.location)}</strong>
-              <span class="badge" style="margin-left:6px;">${item.resultsCount} leads</span>
-              <div class="history-meta">${escapeHtml(dateStr)} · Radius: ${item.radiusKm || 10} km</div>
-            </div>
-            <div style="display:flex;gap:8px;">
-              <button class="btn btn-primary btn-sm" type="button" onclick="loadSavedSearch(${item.id})">View Results</button>
-              <button class="btn btn-danger btn-sm" type="button" onclick="deleteSavedSearch(${item.id})">Delete</button>
-            </div>
-          </div>`;
-        })
-        .join("");
+      container.innerHTML = history.map((item) => {
+        const dateStr = new Date(item.timestamp).toLocaleString();
+        return `<div class="history-item">
+          <div>
+            <strong>${escapeHtml(item.query)}</strong> in <strong>${escapeHtml(item.location)}</strong>
+            <span class="badge" style="margin-left:6px;">${item.resultsCount} leads</span>
+            <div class="history-meta">${escapeHtml(dateStr)} · Radius: ${item.radiusKm || 10} km</div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-primary btn-sm" type="button" onclick="loadSavedSearch(${item.id})">View Results</button>
+            <button class="btn btn-danger btn-sm" type="button" onclick="deleteSavedSearch(${item.id})">Delete</button>
+          </div>
+        </div>`;
+      }).join("");
     }
 
     window.loadSavedSearch = function (id) {
@@ -741,15 +749,10 @@
       if (!item) return;
       document.getElementById("queryInput").value = item.query;
       document.getElementById("locationInput").value = item.location;
-      if (item.radiusKm) {
-        document.getElementById("radiusInput").value = item.radiusKm;
-        syncDiameterNote();
-      }
-      if (Number.isFinite(item.lat) && Number.isFinite(item.lng)) {
-        updateMapPin(item.lat, item.lng, item.location);
-      }
+      if (item.radiusKm) { document.getElementById("radiusInput").value = item.radiusKm; syncDiameterNote(); }
+      if (Number.isFinite(item.lat) && Number.isFinite(item.lng)) updateMapPin(item.lat, item.lng, item.location);
       switchView("view-search");
-      renderLeads(item.leads || [], null, false);
+      renderLeads(item.leads || [], false, false);
       setStatus("ok", `Loaded saved search: "${item.query}" in ${item.location} (${item.resultsCount} leads).`);
     };
 
@@ -765,7 +768,6 @@
       renderHistory();
     });
 
-    // ---------- Usage & Chart ----------
     function getQuota() {
       const val = parseInt(localStorage.getItem(QUOTA_STORAGE) || "100", 10);
       return Number.isFinite(val) && val > 0 ? val : 100;
@@ -778,7 +780,6 @@
       const totalLeads = history.reduce((sum, h) => sum + (h.resultsCount || 0), 0);
       const remaining = Math.max(0, quota - totalSearches);
       const pct = Math.min(100, Math.round((totalSearches / quota) * 100));
-
       document.getElementById("statSearchesUsed").textContent = totalSearches;
       document.getElementById("statSearchQuota").textContent = quota;
       document.getElementById("statLeadsTotal").textContent = totalLeads;
@@ -792,47 +793,23 @@
         byDay[day].searches += 1;
         byDay[day].leads += h.resultsCount || 0;
       });
-
       const labels = Object.keys(byDay).reverse();
-      const searchData = labels.map((d) => byDay[d].searches);
-      const leadData = labels.map((d) => byDay[d].leads);
-
       const canvas = document.getElementById("usageChart");
       if (!canvas || typeof Chart === "undefined") return;
-
-      if (usageChartInstance) {
-        usageChartInstance.destroy();
-      }
+      if (usageChartInstance) usageChartInstance.destroy();
       usageChartInstance = new Chart(canvas, {
         type: "bar",
         data: {
           labels: labels.length ? labels : ["No data yet"],
           datasets: [
-            {
-              label: "Searches",
-              data: labels.length ? searchData : [0],
-              backgroundColor: "#2563eb",
-              borderRadius: 6,
-            },
-            {
-              label: "Leads Found",
-              data: labels.length ? leadData : [0],
-              backgroundColor: "#38bdf8",
-              borderRadius: 6,
-            },
+            { label: "Searches", data: labels.length ? labels.map((d) => byDay[d].searches) : [0], backgroundColor: "#2563eb", borderRadius: 6 },
+            { label: "Leads Found", data: labels.length ? labels.map((d) => byDay[d].leads) : [0], backgroundColor: "#38bdf8", borderRadius: 6 },
           ],
         },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          scales: {
-            y: { beginAtZero: true, ticks: { precision: 0 } },
-          },
-        },
+        options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } },
       });
     }
 
-    // ---------- Settings ----------
     function loadSettingsUI() {
       document.getElementById("mapsApiKeyInput").value = localStorage.getItem(MAPS_KEY_STORAGE) || "";
       document.getElementById("quotaInput").value = getQuota();
@@ -842,23 +819,15 @@
     document.getElementById("toggleApiKeyBtn").addEventListener("click", () => {
       const input = document.getElementById("mapsApiKeyInput");
       const btn = document.getElementById("toggleApiKeyBtn");
-      if (input.type === "password") {
-        input.type = "text";
-        btn.textContent = "Hide";
-      } else {
-        input.type = "password";
-        btn.textContent = "Show";
-      }
+      const isPw = input.type === "password";
+      input.type = isPw ? "text" : "password";
+      btn.textContent = isPw ? "Hide" : "Show";
     });
 
     document.getElementById("saveSettingsBtn").addEventListener("click", () => {
       const key = document.getElementById("mapsApiKeyInput").value.trim();
       const quota = parseInt(document.getElementById("quotaInput").value, 10) || 100;
-      if (key) {
-        localStorage.setItem(MAPS_KEY_STORAGE, key);
-      } else {
-        localStorage.removeItem(MAPS_KEY_STORAGE);
-      }
+      if (key) localStorage.setItem(MAPS_KEY_STORAGE, key); else localStorage.removeItem(MAPS_KEY_STORAGE);
       localStorage.setItem(QUOTA_STORAGE, String(quota));
       document.getElementById("settingsStatus").textContent = "Settings saved! Reload the page if you changed the Google Maps API key.";
     });
@@ -869,17 +838,13 @@
       document.getElementById("settingsStatus").textContent = "API key cleared.";
     });
 
-    // ---------- Google Maps / Leaflet ----------
     function loadGoogleMapsScript(apiKey) {
       return new Promise((resolve, reject) => {
-        if (window.google && window.google.maps) {
-          resolve(true);
-          return;
-        }
+        if (window.google && window.google.maps) { resolve(true); return; }
         const existing = document.querySelector("script[data-google-maps-js]");
         if (existing) {
-          existing.addEventListener("load", () => resolve(true));
-          existing.addEventListener("error", () => reject(new Error("Google Maps failed to load")));
+          existing.addEventListener("load", () => resolve(true), { once: true });
+          existing.addEventListener("error", () => reject(new Error("Google Maps failed to load")), { once: true });
           return;
         }
         const script = document.createElement("script");
@@ -894,350 +859,228 @@
     }
 
     async function initMapView() {
+      const mapEl = document.getElementById("map");
       const center = { lat: Number(currentCoords.lat), lng: Number(currentCoords.lng) };
-      const customKey = localStorage.getItem(MAPS_KEY_STORAGE) || "";
+      const customKey = (localStorage.getItem(MAPS_KEY_STORAGE) || "").trim();
+      let apiKey = customKey;
+      let configError = "";
 
-      try {
-        let apiKey = customKey;
-        if (!apiKey) {
+      if (!apiKey) {
+        try {
           const cfgRes = await apiFetch("/api/maps-config");
-          const cfg = await cfgRes.json().catch(() => ({}));
-          apiKey = cfg?.googleMapsApiKey || "";
+          if (!cfgRes.ok) configError = `Maps config returned HTTP ${cfgRes.status}`;
+          else {
+            const cfg = await cfgRes.json();
+            apiKey = (cfg?.googleMapsApiKey || cfg?.apiKey || cfg?.api_key || "").trim();
+            if (cfg?.enabled === false && !apiKey) configError = "Maps config is disabled on the server.";
+          }
+        } catch (err) {
+          configError = err?.message || "Failed to fetch /api/maps-config";
         }
-        if (apiKey) {
+      }
+
+      if (apiKey) {
+        try {
           await loadGoogleMapsScript(apiKey);
           useGoogleMaps = true;
-          gmap = new google.maps.Map(document.getElementById("map"), {
-            center,
-            zoom: 12,
-            mapTypeControl: false,
-            streetViewControl: false,
-          });
+          gmap = new google.maps.Map(mapEl, { center, zoom: 12, mapTypeControl: false, streetViewControl: false });
           infoWindow = new google.maps.InfoWindow();
-          centerMarker = new google.maps.Marker({
-            position: center,
-            map: gmap,
-            title: "Search Center",
-          });
-          centerMarker.addListener("click", () => {
-            infoWindow.setContent("<strong>Search Center</strong>");
-            infoWindow.open(gmap, centerMarker);
-          });
-          gmap.addListener("click", (e) => {
-            if (!e.latLng) return;
-            updateMapPin(e.latLng.lat(), e.latLng.lng(), "Pinned on map");
-          });
+          centerMarker = new google.maps.Marker({ position: center, map: gmap, title: "Search Center" });
+          centerMarker.addListener("click", () => { infoWindow.setContent("<strong>Search Center</strong>"); infoWindow.open(gmap, centerMarker); });
+          gmap.addListener("click", (e) => { if (e.latLng) updateMapPin(e.latLng.lat(), e.latLng.lng(), "Pinned on map"); });
           return;
+        } catch (err) {
+          console.error("Google Maps init failed:", err);
+          configError = err?.message || "Google Maps failed to initialize";
         }
-      } catch (_) {
-        // Fall back if Google Maps key/script fails
       }
 
-      if (typeof window.L === "undefined") {
-        const mapEl = document.getElementById("map");
-        if (mapEl) {
-          mapEl.innerHTML = `<div style="padding:18px;color:#64748b;font-size:13px;">Map unavailable. Add a valid Google Maps API key in the <strong>Settings</strong> tab and reload.</div>`;
-        }
+      if (typeof window.L !== "undefined") {
+        leafletMap = L.map("map").setView([center.lat, center.lng], 12);
+        L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" }).addTo(leafletMap);
+        leadsLayer = L.layerGroup().addTo(leafletMap);
+        leafletCenterMarker = L.marker([center.lat, center.lng]).addTo(leafletMap).bindPopup("Search Center");
+        leafletMap.on("click", (e) => updateMapPin(e.latLng.lat, e.latLng.lng, "Pinned on map"));
         return;
       }
-      leafletMap = L.map("map").setView([center.lat, center.lng], 12);
-      L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 19,
-        attribution: "&copy; OpenStreetMap contributors",
-      }).addTo(leafletMap);
-      leafletCenterMarker = L.marker([center.lat, center.lng])
-        .addTo(leafletMap)
-        .bindPopup("Search Center");
-      leadsLayer = L.layerGroup().addTo(leafletMap);
-      leafletMap.on("click", (e) => {
-        updateMapPin(e.latLng.lat, e.latLng.lng, "Pinned on map");
-      });
+
+      if (mapEl) {
+        const detail = configError ? ` (${escapeHtml(configError)})` : "";
+        mapEl.innerHTML = `<div style="padding:18px;color:#64748b;font-size:13px;">Map unavailable${detail}. Add a valid Google Maps API key in the <strong>Settings</strong> tab and reload.</div>`;
+      }
     }
 
     function updateMapPin(lat, lng, label) {
-      const numLat = Number(lat);
-      const numLng = Number(lng);
-      if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return;
-      currentCoords = { lat: numLat, lng: numLng };
-
-      if (useGoogleMaps && gmap && centerMarker) {
-        const pos = { lat: numLat, lng: numLng };
-        gmap.panTo(pos);
-        gmap.setZoom(12);
-        centerMarker.setPosition(pos);
-        if (label && infoWindow) {
-          infoWindow.setContent(`<strong>${escapeHtml(label)}</strong>`);
-          infoWindow.open(gmap, centerMarker);
-        }
-      } else if (leafletMap && leafletCenterMarker) {
-        leafletMap.setView([numLat, numLng], 12);
-        leafletCenterMarker.setLatLng([numLat, numLng]);
-        if (label) leafletCenterMarker.bindPopup(label).openPopup();
-      }
-
+      currentCoords = { lat: Number(lat), lng: Number(lng) };
       const note = document.getElementById("coordsNote");
-      if (note) {
-        note.textContent = `Pinned map center: ${currentCoords.lat.toFixed(4)}, ${currentCoords.lng.toFixed(4)}`;
+      if (note) note.textContent = `Pinned map center: ${currentCoords.lat.toFixed(4)}, ${currentCoords.lng.toFixed(4)}`;
+      if (useGoogleMaps && gmap && centerMarker) {
+        const pos = { lat: currentCoords.lat, lng: currentCoords.lng };
+        gmap.panTo(pos);
+        centerMarker.setPosition(pos);
+        if (infoWindow && label) { infoWindow.setContent(`<strong>${escapeHtml(label)}</strong>`); infoWindow.open(gmap, centerMarker); }
+      } else if (leafletMap && leafletCenterMarker) {
+        leafletMap.setView([currentCoords.lat, currentCoords.lng], 12);
+        leafletCenterMarker.setLatLng([currentCoords.lat, currentCoords.lng]);
       }
     }
 
-    // ---------- Auth & API ----------
-    function redirectToLogin() {
-      sessionStorage.removeItem(TOKEN_KEY);
-      localStorage.removeItem(TOKEN_KEY);
-      window.location.href = LOGIN_PAGE;
+    function clearLeadMarkers() {
+      if (useGoogleMaps) { leadMarkers.forEach((m) => m.setMap(null)); leadMarkers = []; }
+      else if (leadsLayer) leadsLayer.clearLayers();
     }
 
-    function getAuthToken() {
-      return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || "";
-    }
-
-    function apiFetch(path, options = {}) {
-      const headers = new Headers(options.headers || {});
-      const token = getAuthToken();
-      if (token) headers.set("Authorization", `Bearer ${token}`);
-      const customKey = (localStorage.getItem(MAPS_KEY_STORAGE) || "").trim();
-      if (customKey) headers.set("X-Maps-Api-Key", customKey);
-      return fetch(`${API_BASE}${path}`, { ...options, headers });
-    }
-
-    // ---------- Render Leads ----------
-    function renderLeads(leads, elapsedSec = null, append = false) {
-      if (!append) {
-        currentLeads = Array.isArray(leads) ? [...leads] : [];
-      } else if (Array.isArray(leads)) {
-        currentLeads.push(...leads);
+    function plotLeadsOnMap(leads) {
+      clearLeadMarkers();
+      if (!Array.isArray(leads) || !leads.length) return;
+      if (useGoogleMaps && gmap) {
+        const bounds = new google.maps.LatLngBounds();
+        bounds.extend({ lat: currentCoords.lat, lng: currentCoords.lng });
+        leads.forEach((lead) => {
+          const lat = Number(lead.lat ?? lead.latitude);
+          const lng = Number(lead.lng ?? lead.lon ?? lead.longitude);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+          const pos = { lat, lng };
+          const marker = new google.maps.Marker({ position: pos, map: gmap, title: lead.name || "Lead" });
+          marker.addListener("click", () => {
+            if (infoWindow) { infoWindow.setContent(`<div><strong>${escapeHtml(lead.name || "Business")}</strong><br/>${escapeHtml(lead.address || "")}</div>`); infoWindow.open(gmap, marker); }
+          });
+          leadMarkers.push(marker);
+          bounds.extend(pos);
+        });
+        if (leadMarkers.length > 0) gmap.fitBounds(bounds);
+      } else if (leafletMap && leadsLayer) {
+        leads.forEach((lead) => {
+          const lat = Number(lead.lat ?? lead.latitude);
+          const lng = Number(lead.lng ?? lead.lon ?? lead.longitude);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+          L.circleMarker([lat, lng], { radius: 6, color: "#2563eb", fillOpacity: 0.85 })
+            .bindPopup(`<strong>${escapeHtml(lead.name || "Business")}</strong><br/>${escapeHtml(lead.address || "")}`)
+            .addTo(leadsLayer);
+        });
       }
+    }
 
+    document.getElementById("pinBtn").addEventListener("click", async () => {
+      const location = document.getElementById("locationInput").value.trim();
+      if (!location) return;
+      setStatus("loading", `Pinning "${location}"...`);
+      try {
+        const res = await apiFetch(`/api/geocode?location=${encodeURIComponent(location)}`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `Geocode failed (${res.status})`);
+        if (Number.isFinite(Number(data.lat)) && Number.isFinite(Number(data.lng))) {
+          updateMapPin(Number(data.lat), Number(data.lng), data.display_name || location);
+          setStatus("ok", `Pinned ${data.display_name || location}.`);
+        } else throw new Error("No coordinates returned for this location.");
+      } catch (err) { setStatus("error", err.message || "Could not pin location."); }
+    });
+
+    function renderLeads(leads, append = false, shouldPlot = true) {
+      currentLeads = append ? currentLeads.concat(leads) : leads.slice();
       const tbody = document.getElementById("leadsBody");
       const title = document.getElementById("leadsTitle");
       const csvBtn = document.getElementById("csvBtn");
-
-      if (title) {
-        title.textContent = elapsedSec
-          ? `Leads (${currentLeads.length}) (${elapsedSec}s)`
-          : `Leads (${currentLeads.length})`;
-      }
+      if (title) title.textContent = `Leads (${currentLeads.length})`;
       if (csvBtn) csvBtn.disabled = currentLeads.length === 0;
-
       if (!currentLeads.length) {
         tbody.innerHTML = `<tr><td colspan="8" class="empty-cell">No leads found.</td></tr>`;
+        renderAddressesPanel();
         return;
       }
-
-      tbody.innerHTML = currentLeads
-        .map((item, idx) => {
-          const name = item.business_name || item.name || "";
-          const category = item.category || "";
-          const phone = item.phone || "";
-          const email = item.email || "";
-          const website = item.website || "";
-          const address = item.address || "";
-          const mapsUrl =
-            item.maps_url ||
-            (Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng))
-              ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${name} ${address}`.trim() || `${item.lat},${item.lng}`)}`
-              : "");
-
-          return `<tr>
-            <td>${idx + 1}</td>
-            <td><strong>${escapeHtml(name)}</strong></td>
-            <td>${escapeHtml(category)}</td>
-            <td>${escapeHtml(phone)}</td>
-            <td>${email ? `<a href="mailto:${escapeHtml(email)}">${escapeHtml(email)}</a>` : ""}</td>
-            <td>${website ? `<a href="${escapeHtml(website)}" target="_blank" rel="noopener noreferrer">${escapeHtml(website)}</a>` : ""}</td>
-            <td>${escapeHtml(address)}</td>
-            <td>${mapsUrl ? `<a href="${escapeHtml(mapsUrl)}" target="_blank" rel="noopener noreferrer">Open Map</a>` : ""}</td>
-          </tr>`;
-        })
-        .join("");
-
-      const addrPanel = document.getElementById("addressesPanel");
-      if (addrPanel) {
-        addrPanel.innerHTML = currentLeads
-          .map((item, idx) => `${idx + 1}. <strong>${escapeHtml(item.business_name || item.name || "")}</strong> — ${escapeHtml(item.address || "No address")}`)
-          .join("<br />");
-      }
+      tbody.innerHTML = currentLeads.map((lead, idx) => {
+        const website = lead.website ? `<a href="${escapeHtml(lead.website)}" target="_blank" rel="noopener noreferrer">${escapeHtml(lead.website)}</a>` : "-";
+        const mapsUrl = lead.maps_url || lead.google_maps_url || (Number.isFinite(Number(lead.lat)) && Number.isFinite(Number(lead.lng)) ? `https://www.google.com/maps?q=${lead.lat},${lead.lng}` : "");
+        const mapsLink = mapsUrl ? `<a href="${escapeHtml(mapsUrl)}" target="_blank" rel="noopener noreferrer">Open</a>` : "-";
+        return `<tr>
+          <td>${idx + 1}</td>
+          <td><strong>${escapeHtml(lead.name || "-")}</strong></td>
+          <td>${escapeHtml(lead.category || "-")}</td>
+          <td>${escapeHtml(lead.phone || "-")}</td>
+          <td>${escapeHtml(lead.email || "-")}</td>
+          <td>${website}</td>
+          <td>${escapeHtml(lead.address || "-")}</td>
+          <td>${mapsLink}</td>
+        </tr>`;
+      }).join("");
+      renderAddressesPanel();
+      if (shouldPlot) plotLeadsOnMap(currentLeads);
     }
 
-    function downloadCsv() {
-      if (!currentLeads.length) return;
-      const cols = ["Name", "Category", "Phone", "Email", "Website", "Address", "Lat", "Lng"];
-      const rows = currentLeads.map((item) => [
-        item.business_name || item.name || "",
-        item.category || "",
-        item.phone || "",
-        item.email || "",
-        item.website || "",
-        item.address || "",
-        item.lat ?? "",
-        item.lng ?? "",
-      ]);
-      const csv = [cols, ...rows]
-        .map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","))
-        .join("\n");
-      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `globeleads-${Date.now()}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+    function renderAddressesPanel() {
+      const panel = document.getElementById("addressesPanel");
+      if (!panel) return;
+      const addresses = currentLeads.map((l) => l.address).filter(Boolean);
+      panel.innerHTML = addresses.length
+        ? addresses.map((a) => `<div style="padding:4px 0;border-bottom:1px solid #eee;">${escapeHtml(a)}</div>`).join("")
+        : `<div style="color:#64748b;">No addresses available.</div>`;
     }
-
-    // ---------- Geocode & Search Stream ----------
-    document.getElementById("radiusInput").addEventListener("input", syncDiameterNote);
-    document.getElementById("csvBtn").addEventListener("click", downloadCsv);
 
     document.getElementById("tabLeadsBtn").addEventListener("click", () => {
       document.getElementById("addressesPanel").style.display = "none";
+      document.querySelector(".table-wrap").style.display = "block";
     });
     document.getElementById("tabAddressesBtn").addEventListener("click", () => {
-      const panel = document.getElementById("addressesPanel");
-      panel.style.display = panel.style.display === "none" ? "block" : "none";
+      document.getElementById("addressesPanel").style.display = "block";
+      document.querySelector(".table-wrap").style.display = "none";
     });
-
     document.getElementById("tableQuickSearch").addEventListener("input", (e) => {
-      const term = e.target.value.trim().toLowerCase();
-      document.querySelectorAll("#leadsBody tr").forEach((tr) => {
-        if (tr.querySelector(".empty-cell")) return;
-        tr.style.display = tr.textContent.toLowerCase().includes(term) ? "" : "none";
+      const q = e.target.value.trim().toLowerCase();
+      document.querySelectorAll("#leadsBody tr").forEach((row) => {
+        row.style.display = !q || row.textContent.toLowerCase().includes(q) ? "" : "none";
       });
     });
 
-    document.getElementById("pinBtn").addEventListener("click", async () => {
-      const loc = document.getElementById("locationInput").value.trim();
-      if (!loc) return;
-      setStatus("loading", `Locating "${loc}"...`);
-      try {
-        const res = await apiFetch(`/api/geocode?q=${encodeURIComponent(loc)}`);
-        if (!res.ok) throw new Error("Location not found");
-        const data = await res.json();
-        updateMapPin(data.lat, data.lng, data.display_name || loc);
-        setStatus("ok", `Pinned: ${data.display_name || loc}`);
-      } catch (err) {
-        setStatus("error", err.message || "Could not pin location");
-      }
+    document.getElementById("csvBtn").addEventListener("click", () => {
+      if (!currentLeads.length) return;
+      const cols = ["name", "category", "phone", "email", "website", "address"];
+      const rows = [cols.join(","), ...currentLeads.map((l) => cols.map((c) => `"${String(l[c] ?? "").replace(/"/g, '""')}"`).join(","))];
+      const blob = new Blob([rows.join("\n")], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = `globeleads_${Date.now()}.csv`; a.click();
+      URL.revokeObjectURL(url);
     });
 
+    document.getElementById("radiusInput").addEventListener("input", syncDiameterNote);
     document.getElementById("searchForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      if (activeAbortController) activeAbortController.abort();
-      activeAbortController = new AbortController();
-      isPaused = false;
-
       const query = document.getElementById("queryInput").value.trim();
       const location = document.getElementById("locationInput").value.trim();
       const radiusKm = parseFloat(document.getElementById("radiusInput").value) || 10;
       const limit = parseInt(document.getElementById("limitInput").value, 10) || 25;
       const scrapeEmails = document.getElementById("scrapeEmailsCheck").checked;
-      const onlyWithWebsite = document.getElementById("onlyWebsiteCheck").checked;
-      const onlyWithEmail = document.getElementById("onlyEmailCheck").checked;
-
+      const onlyWebsite = document.getElementById("onlyWebsiteCheck").checked;
+      const onlyEmail = document.getElementById("onlyEmailCheck").checked;
       const searchBtn = document.getElementById("searchBtn");
-      const pauseBtn = document.getElementById("pauseBtn");
       searchBtn.disabled = true;
-      pauseBtn.style.display = "inline-flex";
-      pauseBtn.textContent = "Pause";
-
-      renderLeads([], null, false);
-      setStatus("loading", `Searching "${query}" in ${location}...`);
-      const startedAt = performance.now();
-
+      setStatus("loading", `Searching for "${query}" in ${location}...`);
+      activeAbortController = new AbortController();
       try {
-        const res = await apiFetch("/api/search-stream", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: activeAbortController.signal,
-          body: JSON.stringify({
-            query,
-            location,
-            lat: currentCoords.lat,
-            lng: currentCoords.lng,
-            radius_km: radiusKm,
-            limit,
-            scrape_emails: scrapeEmails,
-            only_with_website: onlyWithWebsite,
-            only_with_email: onlyWithEmail,
-          }),
+        const res = await apiFetch("/api/scrape", {
+          method: "POST", signal: activeAbortController.signal,
+          body: JSON.stringify({ query, location, lat: currentCoords.lat, lng: currentCoords.lng, radius_km: radiusKm, limit, scrape_emails: scrapeEmails, only_website: onlyWebsite, only_email: onlyEmail }),
         });
-
-        if (res.status === 401) {
-          redirectToLogin();
-          return;
-        }
-        if (!res.ok) {
-          const errText = await res.text().catch(() => "");
-          throw new Error(errText || `Request failed (${res.status})`);
-        }
-
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-
-        while (true) {
-          while (isPaused) {
-            await new Promise((r) => setTimeout(r, 200));
-          }
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split("\n");
-          buffer = lines.pop() || "";
-
-          for (const line of lines) {
-            if (!line.trim()) continue;
-            const msg = JSON.parse(line);
-            if (msg.type === "meta" && msg.center) {
-              updateMapPin(msg.center.lat, msg.center.lng, location);
-            } else if (msg.type === "lead" && msg.lead) {
-              renderLeads([msg.lead], null, true);
-            } else if (msg.type === "error") {
-              throw new Error(msg.detail || "Search stream error");
-            }
-          }
-        }
-
-        const elapsed = ((performance.now() - startedAt) / 1000).toFixed(1);
-        renderLeads(currentLeads, elapsed, false);
-        saveSearchToHistory({
-          query,
-          location,
-          lat: currentCoords.lat,
-          lng: currentCoords.lng,
-          radiusKm,
-          leads: currentLeads,
-        });
-        setStatus("ok", `Completed: ${currentLeads.length} leads found in ${elapsed}s (saved to history).`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.detail || `Search failed (${res.status})`);
+        const leads = Array.isArray(data.leads) ? data.leads : Array.isArray(data) ? data : [];
+        renderLeads(leads, false, true);
+        saveSearchToHistory({ query, location, lat: currentCoords.lat, lng: currentCoords.lng, radiusKm, leads });
+        setStatus("ok", `Found ${leads.length} leads for "${query}".`);
       } catch (err) {
-        if (err.name === "AbortError") {
-          setStatus("ok", "Search cancelled.");
-        } else {
-          setStatus("error", err.message || "Search failed");
-        }
-      } finally {
-        searchBtn.disabled = false;
-        pauseBtn.style.display = "none";
-        activeAbortController = null;
-      }
+        if (err.name === "AbortError") setStatus("ok", "Search cancelled.");
+        else setStatus("error", err.message || "Search failed.");
+      } finally { searchBtn.disabled = false; activeAbortController = null; }
     });
 
-    document.getElementById("pauseBtn").addEventListener("click", () => {
-      isPaused = !isPaused;
-      document.getElementById("pauseBtn").textContent = isPaused ? "Resume" : "Pause";
-    });
-
-    document.getElementById("logoutBtn").addEventListener("click", redirectToLogin);
-
-    // ---------- Boot ----------
-    const userLabel = document.getElementById("userLabel");
-    if (userLabel) {
-      const savedUser = sessionStorage.getItem(USER_KEY) || localStorage.getItem(USER_KEY);
-      if (savedUser) userLabel.textContent = `Signed in as ${savedUser}`;
-    }
-    updateHistoryBadge();
-    syncDiameterNote();
-    initMapView();
+    (async function boot() {
+      const user = getUser();
+      const userLabel = document.getElementById("userLabel");
+      if (userLabel && user) userLabel.textContent = `Signed in as ${user.username || user.email || "user"}`;
+      syncDiameterNote();
+      updateHistoryBadge();
+      await initMapView();
+    })();
   </script>
 </body>
 </html>
