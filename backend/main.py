@@ -470,7 +470,7 @@ async def _photon_fallback_places(
     return chosen[:limit]
 
 
-async def _clean_phone_value(val):
+def _clean_phone_value(val):
     if not val:
         return None
     s = str(val).strip()
