@@ -961,6 +961,27 @@
       }
     }
 
+        function geocodeWithGoogleJs(location) {
+      return new Promise((resolve, reject) => {
+        if (!useGoogleMaps || !window.google?.maps?.Geocoder) {
+          reject(new Error("Google Maps Geocoder unavailable"));
+          return;
+        }
+        const geocoder = new google.maps.Geocoder();
+        geocoder.geocode({ address: location }, (results, status) => {
+          if (status === "OK" && results && results[0]) {
+            const loc = results[0].geometry.location;
+            resolve({
+              lat: loc.lat(),
+              lng: loc.lng(),
+              display_name: results[0].formatted_address || location,
+            });
+          } else {
+            reject(new Error(`Google geocode failed: ${status}`));
+          }
+        });
+      });
+    }
     document.getElementById("pinBtn").addEventListener("click", async () => {
       const location = document.getElementById("locationInput").value.trim();
       if (!location) return;
@@ -970,16 +991,25 @@
         if (res.status === 422) {
           res = await apiFetch(`/api/geocode?q=${encodeURIComponent(location)}`);
         }
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.detail || `Geocode failed (${res.status})`);
+        const rawText = await res.text().catch(() => "");
+        let data = {};
+        try { data = rawText ? JSON.parse(rawText) : {}; } catch { data = { detail: rawText || null }; }
+        if (!res.ok) throw new Error(formatApiError(data, `Geocode failed (${res.status})`));
         if (Number.isFinite(Number(data.lat)) && Number.isFinite(Number(data.lng))) {
           updateMapPin(Number(data.lat), Number(data.lng), data.display_name || location);
           setStatus("ok", `Pinned ${data.display_name || location}.`);
         } else throw new Error("No coordinates returned for this location.");
-      } catch (err) { setStatus("error", err.message || "Could not pin location."); }
+      } catch (err) {
+        try {
+          const g = await geocodeWithGoogleJs(location);
+          updateMapPin(g.lat, g.lng, g.display_name);
+          setStatus("ok", `Pinned ${g.display_name} (via Maps Geocoder).`);
+        } catch {
+          setStatus("error", err.message || "Could not pin location.");
+        }
+      }
     });
-
-    function renderLeads(leads, append = false, shouldPlot = true) {
+function renderLeads(leads, append = false, shouldPlot = true) {
       currentLeads = append ? currentLeads.concat(leads) : leads.slice();
       const tbody = document.getElementById("leadsBody");
       const title = document.getElementById("leadsTitle");
@@ -1087,5 +1117,6 @@
   </script>
 </body>
 </html>
+
 
 
