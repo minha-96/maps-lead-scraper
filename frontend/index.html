@@ -1030,7 +1030,7 @@ function renderLeads(leads, append = false, shouldPlot = true) {
         return `<tr>
           <td>${idx + 1}</td>
           <td><strong>${escapeHtml(lead.business_name || lead.name || lead.title || "-")}</strong></td>
-          <td>${escapeHtml(lead.category || "-")}</td>
+          <td>${escapeHtml((lead.sub_niche === "shopping_mall" || lead.category === "mall") ? "shopping mall" : (lead.sub_niche || lead.category || "-").replaceAll("_", " "))}</td>
           <td>${escapeHtml(lead.phone || "-")}</td>
           <td>${escapeHtml(lead.email || "-")}</td>
           <td>${website}</td>
@@ -1092,7 +1092,7 @@ function renderLeads(leads, append = false, shouldPlot = true) {
       setStatus("loading", `Searching for "${query}" in ${location}...`);
       activeAbortController = new AbortController();
       try {
-        const res = await apiFetch("/api/scrape", {
+        const res = setPauseButtonState("pause"); await apiFetch("/api/scrape", {
           method: "POST", signal: activeAbortController.signal,
           body: JSON.stringify({ query, location, lat: currentCoords.lat, lng: currentCoords.lng, radius_km: radiusKm, limit, scrape_emails: scrapeEmails, only_website: onlyWebsite, only_email: onlyEmail }),
         });
@@ -1105,7 +1105,7 @@ function renderLeads(leads, append = false, shouldPlot = true) {
       } catch (err) {
         if (err.name === "AbortError") setStatus("ok", "Search cancelled.");
         else setStatus("error", err.message || "Search failed.");
-      } finally { searchBtn.disabled = false; activeAbortController = null; }
+      } finally { if (!isPaused) setPauseButtonState("hidden"); searchBtn.disabled = false; activeAbortController = null; }
     });
 
     (async function boot() {
@@ -1149,4 +1149,5 @@ pauseBtn?.addEventListener("click", () => {
 </script>
 </body>
 </html>
+
 
