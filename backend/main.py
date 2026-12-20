@@ -253,6 +253,8 @@ def is_excluded_niche(query: str, sub_niche: str) -> bool:
     niche = (sub_niche or "").strip().lower()
     if not niche:
         return False
+    if "mall" in q and niche in BAD_MALL_NICHES:
+        return True
     if any(k in q for k in ("it ", "software", "infotech", "tech")) or q == "it":
         return niche in EXCLUDED_NICHES_BY_QUERY["it"]
     return False
@@ -444,7 +446,7 @@ async def _photon_fallback_places(
                     "category": query,
                     "sub_niche": sub_niche,
                     "email": "",
-                    "phone": "",
+                    "phone": _clean_phone_value(""),
                     "website": "",
                     "address": address,
                     "country": country,
@@ -520,7 +522,7 @@ async def _google_places_fallback(
 
             async def _fetch_details(pid: str) -> dict[str, str]:
                 if not pid:
-                    return {"website": "", "phone": ""}
+                    return {"website": "", "phone": _clean_phone_value("")}
                 async with detail_sem:
                     try:
                         d_resp = await http_client.get(
@@ -532,7 +534,7 @@ async def _google_places_fallback(
                             },
                         )
                         if d_resp.status_code != 200:
-                            return {"website": "", "phone": ""}
+                            return {"website": "", "phone": _clean_phone_value("")}
                         result = (d_resp.json() or {}).get("result") or {}
                         website = (result.get("website") or "").strip()
                         phone = (
@@ -540,9 +542,9 @@ async def _google_places_fallback(
                             or result.get("formatted_phone_number")
                             or ""
                         ).strip()
-                        return {"website": website, "phone": phone}
+                        return {"website": website, "phone": _clean_phone_value(phone)}
                     except Exception:
-                        return {"website": "", "phone": ""}
+                        return {"website": "", "phone": _clean_phone_value("")}
 
             place_ids = [(item.get("place_id") or "").strip() for item in raw_items]
             details_list = await asyncio.gather(*[_fetch_details(pid) for pid in place_ids])
@@ -574,7 +576,7 @@ async def _google_places_fallback(
                     "category": "shopping mall" if query.strip().lower() == "mall" else query,
                     "sub_niche": sub_niche,
                     "email": "",
-                    "phone": details["phone"],
+                    "phone": _clean_phone_value(details["phone"]),
                     "website": website,
                     "address": address,
                     "country": country,
@@ -684,7 +686,7 @@ async def fetch_maps_places(
             "category": "shopping mall" if query.strip().lower() == "mall" else query,
             "sub_niche": sub_niche,
             "email": email,
-            "phone": phone,
+            "phone": _clean_phone_value(phone),
             "website": website,
             "address": address,
             "country": country,
@@ -900,7 +902,7 @@ async def _process_single_place(place: dict[str, Any], req: ScrapeRequest, sem: 
             "business_name": business_name,
             "category": category_val,
             "email": place.get("email") or (enriched.emails[0] if enriched.emails else ""),
-            "phone": place.get("phone") or (enriched.phones[0] if enriched.phones else ""),
+            "phone": _clean_phone_value(place.get("phone") or (enriched.phones[0] if enriched.phones else "")),
             "website": website or enriched.website or "",
             "sub_niche": enriched.sub_niche or place.get("sub_niche") or req.query,
             "lead_score": enriched.lead_score,
@@ -919,7 +921,10 @@ async def scrape_leads(req: ScrapeRequest, request: Request, _: str = Depends(ve
     places = await fetch_maps_places(
         req.query, req.location, req.lat, req.lng, req.radius_km, req.limit
     )
-    if not places:
+    # mall_places_check: prefer Google Places if existing results are mostly non-mall/noise
+    _is_mall_q = "mall" in (req.query or "").lower()
+    _non_mall_count = sum(1 for pl in (places or []) if (pl.get("sub_niche") or "").lower() in BAD_MALL_NICHES) if "BAD_MALL_NICHES" in globals() else 0
+    if not places or (_is_mall_q and maps_key and _non_mall_count >= max(1, len(places) // 2)):
         maps_key = (
             request.headers.get("x-maps-api-key")
             or GOOGLE_MAPS_API_KEY
