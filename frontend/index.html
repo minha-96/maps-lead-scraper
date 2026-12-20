@@ -1029,7 +1029,7 @@ function renderLeads(leads, append = false, shouldPlot = true) {
         const mapsLink = mapsUrl ? `<a href="${escapeHtml(mapsUrl)}" target="_blank" rel="noopener noreferrer">Open</a>` : "-";
         return `<tr>
           <td>${idx + 1}</td>
-          <td><strong>${escapeHtml(lead.name || "-")}</strong></td>
+          <td><strong>${escapeHtml(lead.business_name || lead.name || lead.title || "-")}</strong></td>
           <td>${escapeHtml(lead.category || "-")}</td>
           <td>${escapeHtml(lead.phone || "-")}</td>
           <td>${escapeHtml(lead.email || "-")}</td>
@@ -1119,7 +1119,3 @@ function renderLeads(leads, append = false, shouldPlot = true) {
   </script>
 </body>
 </html>
-
-
-
-
