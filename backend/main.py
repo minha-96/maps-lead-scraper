@@ -42,7 +42,7 @@ app = FastAPI(title="Worldwide Maps Lead Scraper API")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["https://maps-lead-scraper.minharafeek96.workers.dev", "http://localhost:3000", "http://127.0.0.1:8787"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
