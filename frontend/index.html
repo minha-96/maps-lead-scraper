@@ -679,7 +679,13 @@
       if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
         headers.set("Content-Type", "application/json");
       }
-      const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+      let res;
+    try {
+      res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+    } catch (err) {
+      if (err?.name === "AbortError") throw err;
+      throw new Error(err?.message || "Network error reaching server.");
+    }
       if (res.status === 401) {
         logout();
         throw new Error("Session expired. Please sign in again.");
@@ -1149,6 +1155,7 @@ pauseBtn?.addEventListener("click", () => {
 </script>
 </body>
 </html>
+
 
 
 
