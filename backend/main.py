@@ -1,4 +1,4 @@
-import asyncio
+﻿import asyncio
 import csv
 import hashlib
 import hmac
@@ -319,7 +319,7 @@ async def geocode_location(q: str) -> dict[str, Any]:
     headers = {"User-Agent": "WorldwideLeadScraper/1.0"}
     async with httpx.AsyncClient(timeout=7.0, headers=headers) as http:
         res = await http.get(
-            "https://photon.komoot.io/api/",
+            os.getenv("PHOTON_URL", "https://photon.komoot.io/api/"),
             params={"q": cleaned_q, "limit": 1},
         )
         features = (res.json() or {}).get("features") or [] if res.status_code == 200 else []
@@ -393,7 +393,7 @@ async def _photon_fallback_places(
         for term in search_terms:
             try:
                 resp = await http_client.get(
-                    "https://photon.komoot.io/api/",
+                    os.getenv("PHOTON_URL", "https://photon.komoot.io/api/"),
                     params={"q": term, "lat": lat, "lon": lng, "limit": 50},
                 )
                 if resp.status_code != 200:
