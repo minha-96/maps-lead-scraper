@@ -966,7 +966,10 @@
       if (!location) return;
       setStatus("loading", `Pinning "${location}"...`);
       try {
-        const res = await apiFetch(`/api/geocode?location=${encodeURIComponent(location)}`);
+        let res = await apiFetch(`/api/geocode?location=${encodeURIComponent(location)}`);
+        if (res.status === 422) {
+          res = await apiFetch(`/api/geocode?q=${encodeURIComponent(location)}`);
+        }
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.detail || `Geocode failed (${res.status})`);
         if (Number.isFinite(Number(data.lat)) && Number.isFinite(Number(data.lng))) {
@@ -1084,4 +1087,5 @@
   </script>
 </body>
 </html>
+
 
