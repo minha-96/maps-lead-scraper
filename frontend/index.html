@@ -658,11 +658,13 @@
       if (el) el.textContent = `Diameter: ${r * 2} km`;
     }
 
-    function getToken() { return localStorage.getItem(TOKEN_KEY) || ""; }
+    function getToken() { return sessionStorage.getItem(TOKEN_KEY) || localStorage.getItem(TOKEN_KEY) || ""; }
     function getUser() {
       try { return JSON.parse(localStorage.getItem(USER_KEY) || "null"); } catch { return null; }
     }
     function logout() {
+      sessionStorage.removeItem(TOKEN_KEY);
+      sessionStorage.removeItem(USER_KEY);
       localStorage.removeItem(TOKEN_KEY);
       localStorage.removeItem(USER_KEY);
       window.location.href = LOGIN_PAGE;
@@ -1117,6 +1119,7 @@ function renderLeads(leads, append = false, shouldPlot = true) {
   </script>
 </body>
 </html>
+
 
 
 
