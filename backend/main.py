@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import csv
 import hashlib
 import hmac
@@ -28,6 +28,7 @@ client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
 GOOGLE_MAPS_API_KEY = (
     os.getenv("GOOGLE_MAPS_API_KEY")
+    or os.getenv("MAPS_API_KEY")
     or os.getenv("DEFAULT_MAPS_KEY")
     or ""
 )
@@ -353,7 +354,8 @@ async def _run_overpass_query(overpass_ql: str) -> list[dict[str, Any]]:
                     elements = resp.json().get("elements", [])
                     if elements:
                         return elements
-            except Exception:
+            except Exception as exc:
+                print(f"[overpass] endpoint={endpoint} error: {type(exc).__name__}: {exc}")
                 continue
     return []
 
@@ -399,7 +401,8 @@ async def _photon_fallback_places(
                 if resp.status_code != 200:
                     continue
                 features = (resp.json() or {}).get("features") or []
-            except Exception:
+            except Exception as exc:
+                print(f"[photon] term={term} error: {type(exc).__name__}: {exc}")
                 continue
 
             for idx, feat in enumerate(features):
@@ -463,6 +466,85 @@ async def _photon_fallback_places(
 
     chosen = strict_matches if strict_matches else relaxed_matches
     return chosen[:limit]
+
+
+async def _google_places_fallback(
+    query: str,
+    location: str,
+    lat: float,
+    lng: float,
+    radius_km: float,
+    limit: int,
+    api_key: str,
+) -> list[dict[str, Any]]:
+    if not api_key:
+        return []
+    radius_m = max(100, min(50000, int(radius_km * 1000)))
+    text_query = f"{query} in {location}".strip() if location else query
+    params = {
+        "query": text_query,
+        "location": f"{lat},{lng}",
+        "radius": radius_m,
+        "key": api_key,
+    }
+    loc_parts = [p.strip() for p in (location or "").split(",") if p.strip()]
+    default_country = loc_parts[-1] if loc_parts else ""
+
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=4.0)) as http_client:
+            resp = await http_client.get(
+                "https://maps.googleapis.com/maps/api/place/textsearch/json",
+                params=params,
+            )
+            if resp.status_code != 200:
+                return []
+            data = resp.json() or {}
+            if data.get("status") not in ("OK", "ZERO_RESULTS"):
+                print(f"[places-fallback] status={data.get('status')} msg={data.get('error_message')}")
+                return []
+
+            out: list[dict[str, Any]] = []
+            for item in (data.get("results") or [])[:limit]:
+                name = (item.get("name") or "").strip()
+                if not name:
+                    continue
+                loc = (item.get("geometry") or {}).get("location") or {}
+                el_lat = float(loc.get("lat", lat))
+                el_lng = float(loc.get("lng", lng))
+                address = (item.get("formatted_address") or location).strip()
+                addr_parts = [p.strip() for p in address.split(",") if p.strip()]
+                country = addr_parts[-1] if addr_parts else default_country
+                types = item.get("types") or []
+                sub_niche = next(
+                    (t for t in types if t not in ("point_of_interest", "establishment")),
+                    query,
+                )
+                place_id = item.get("place_id") or ""
+
+                out.append({
+                    "place_id": f"gplaces_{place_id}" if place_id else f"gplaces_{len(out) + 1}",
+                    "business_name": name,
+                    "category": query,
+                    "sub_niche": sub_niche,
+                    "email": "",
+                    "phone": "",
+                    "website": "",
+                    "address": address,
+                    "country": country,
+                    "latitude": round(el_lat, 6),
+                    "longitude": round(el_lng, 6),
+                    "maps_url": (
+                        f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}"
+                        + (f"&query_place_id={place_id}" if place_id else "")
+                    ),
+                    "rating": float(item.get("rating") or 0.0),
+                    "location_searched": location,
+                    "skip_web_lookup": True,
+                })
+            return out
+    except Exception as exc:
+        print(f"[places-fallback] error: {type(exc).__name__}: {exc}")
+        return []
 
 
 async def fetch_maps_places(
@@ -618,8 +700,11 @@ async def _probe_domain_candidates(business_name: str, location: str, http: http
 
 
 async def find_official_website(business_name: str, location: str) -> str:
+    cleaned_name = (business_name or "").strip()
+    if not cleaned_name:
+        return ""
     city = (location or "").split(",")[0].strip()
-    search_q = f"{business_name} {city} official website".strip()
+    search_q = f"{cleaned_name} {city} official website".strip()
     headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
     try:
         async with httpx.AsyncClient(timeout=4.5, headers=headers, follow_redirects=True) as http:
@@ -638,7 +723,7 @@ async def find_official_website(business_name: str, location: str) -> str:
                         continue
                     parts = href.split("/")
                     return f"{parts[0]}//{parts[2]}"
-            return await _probe_domain_candidates(business_name, location, http)
+            return await _probe_domain_candidates(cleaned_name, location, http)
     except Exception:
         return ""
 
@@ -740,15 +825,17 @@ Extract valid contact emails, phone numbers, official website if mentioned, sub_
 
 async def _process_single_place(place: dict[str, Any], req: ScrapeRequest, sem: asyncio.Semaphore) -> dict[str, Any] | None:
     async with sem:
+        business_name = (place.get("business_name") or "").strip()
         website = (place.get("website") or "").strip()
-        if not website:
-            website = await find_official_website(place.get("business_name", ""), req.location)
+        skip_lookup = bool(place.get("skip_web_lookup"))
+        if not website and not skip_lookup and business_name:
+            website = await find_official_website(business_name, req.location)
 
         if website:
             text, emails, phones = await crawl_website_contacts(website)
             enriched = await enrich_lead({**place, "website": website}, text, emails, phones, req.query)
         else:
-            fallback_score = 75 if place.get("email") else (50 if place.get("phone") else 25)
+            fallback_score = 75 if place.get("email") else (50 if place.get("phone") else (55 if place.get("rating") else 25))
             enriched = EnrichedContact(
                 emails=[place["email"]] if place.get("email") else [],
                 phones=[place["phone"]] if place.get("phone") else [],
@@ -759,6 +846,7 @@ async def _process_single_place(place: dict[str, Any], req: ScrapeRequest, sem: 
 
         lead = {
             **place,
+            "business_name": business_name,
             "email": place.get("email") or (enriched.emails[0] if enriched.emails else ""),
             "phone": place.get("phone") or (enriched.phones[0] if enriched.phones else ""),
             "website": website or enriched.website or "",
@@ -774,53 +862,6 @@ async def _process_single_place(place: dict[str, Any], req: ScrapeRequest, sem: 
         return {k: lead.get(k, "") for k in req.selected_fields if k in lead}
 
 
-async def _google_places_fallback(
-    query: str,
-    location: str,
-    lat: float,
-    lng: float,
-    radius_km: float,
-    limit: int,
-    api_key: str,
-) -> list[dict[str, Any]]:
-    if not api_key:
-        return []
-    radius_m = max(100, min(50000, int(radius_km * 1000)))
-    text_query = f"{query} in {location}".strip() if location else query
-    params = {
-        "query": text_query,
-        "location": f"{lat},{lng}",
-        "radius": radius_m,
-        "key": api_key,
-    }
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=4.0)) as client:
-            resp = await client.get("https://maps.googleapis.com/maps/api/place/textsearch/json", params=params)
-            if resp.status_code != 200:
-                return []
-            data = resp.json() or {}
-            if data.get("status") not in ("OK", "ZERO_RESULTS"):
-                print(f"[places-fallback] status={data.get('status')} msg={data.get('error_message')}")
-                return []
-            out: list[dict[str, Any]] = []
-            for item in (data.get("results") or [])[:limit]:
-                loc = (item.get("geometry") or {}).get("location") or {}
-                out.append({
-                    "name": item.get("name", ""),
-                    "address": item.get("formatted_address", ""),
-                    "lat": loc.get("lat", lat),
-                    "lng": loc.get("lng", lng),
-                    "rating": item.get("rating"),
-                    "place_id": item.get("place_id", ""),
-                    "types": item.get("types") or [],
-                    "website": "",
-                    "phone": "",
-                })
-            return out
-    except Exception as exc:
-        print(f"[places-fallback] error: {type(exc).__name__}: {exc}")
-        return []
-
 @app.post("/api/scrape")
 async def scrape_leads(req: ScrapeRequest, request: Request, _: str = Depends(verify_auth)) -> dict[str, Any]:
     places = await fetch_maps_places(
@@ -829,13 +870,14 @@ async def scrape_leads(req: ScrapeRequest, request: Request, _: str = Depends(ve
     if not places:
         maps_key = (
             request.headers.get("x-maps-api-key")
-            or os.getenv("GOOGLE_MAPS_API_KEY")
+            or GOOGLE_MAPS_API_KEY
             or os.getenv("MAPS_API_KEY")
             or ""
         ).strip()
         places = await _google_places_fallback(
             req.query, req.location, req.lat, req.lng, req.radius_km, req.limit, maps_key
         )
+
     sem = asyncio.Semaphore(6)
     processed = await asyncio.gather(*[_process_single_place(p, req, sem) for p in places])
     results = [r for r in processed if r is not None]
@@ -866,4 +908,3 @@ async def export_csv(job_id: str, _: str = Depends(verify_auth)) -> StreamingRes
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="leads_{job_id[:8]}.csv"'},
     )
-
