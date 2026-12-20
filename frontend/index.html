@@ -1117,5 +1117,36 @@ function renderLeads(leads, append = false, shouldPlot = true) {
       await initMapView();
     })();
   </script>
+<script>
+const pauseBtn = document.getElementById("pauseBtn");
+let pausedJob = null;
+
+function setPauseButtonState(mode) {
+  if (!pauseBtn) return;
+  if (mode === "hidden") {
+    pauseBtn.style.display = "none";
+  } else if (mode === "pause") {
+    pauseBtn.style.display = "inline-flex";
+    pauseBtn.textContent = "Pause";
+  } else if (mode === "resume") {
+    pauseBtn.style.display = "inline-flex";
+    pauseBtn.textContent = "Resume";
+  }
+}
+
+pauseBtn?.addEventListener("click", () => {
+  if (!isPaused && activeAbortController) {
+    isPaused = true;
+    activeAbortController.abort();
+    setStatus("error", "Search paused. Click Resume to run again.");
+    setPauseButtonState("resume");
+  } else if (isPaused && pausedJob) {
+    isPaused = false;
+    setPauseButtonState("pause");
+    document.getElementById("searchForm")?.requestSubmit();
+  }
+});
+</script>
 </body>
 </html>
+
