@@ -872,7 +872,7 @@
           const cfgRes = await apiFetch("/api/maps-config");
           if (!cfgRes.ok) configError = `Maps config returned HTTP ${cfgRes.status}`;
           else {
-            const cfg = await cfgRes.json();
+            const cfg = (cfgRes && typeof cfgRes.json === "function") ? await cfgRes.json().catch(() => ({})) : {};
             apiKey = (cfg?.googleMapsApiKey || cfg?.apiKey || cfg?.api_key || "").trim();
             if (cfg?.enabled === false && !apiKey) configError = "Maps config is disabled on the server.";
           }
@@ -1096,7 +1096,7 @@ function renderLeads(leads, append = false, shouldPlot = true) {
           method: "POST", signal: activeAbortController.signal,
           body: JSON.stringify({ query, location, lat: currentCoords.lat, lng: currentCoords.lng, radius_km: radiusKm, limit, scrape_emails: scrapeEmails, only_website: onlyWebsite, only_email: onlyEmail }),
         });
-        const data = await res.json().catch(() => ({}));
+        const data = (res && typeof res.json === "function") ? await res.json().catch(() => ({})) : (res && typeof res === "object" ? res : {});
         if (!res.ok) throw new Error(data.detail || `Search failed (${res.status})`);
         const leads = Array.isArray(data.leads) ? data.leads : Array.isArray(data) ? data : [];
         renderLeads(leads, false, true);
@@ -1149,5 +1149,6 @@ pauseBtn?.addEventListener("click", () => {
 </script>
 </body>
 </html>
+
 
 
