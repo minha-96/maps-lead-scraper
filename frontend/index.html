@@ -967,7 +967,7 @@ async function initMapView() {
   if (!window.google?.maps) return;
   gmap = new google.maps.Map(mapEl, { center, zoom: 12, mapTypeControl: false, streetViewControl: false });
   infoWindow = new google.maps.InfoWindow();
-  new google.maps.Marker({ position: center, map: gmap, title: "Search center" });
+  setMapCenter(center.lat, center.lng, "Search center");
 }
 
 document.getElementById("searchForm")?.addEventListener("submit", async (e) => {
@@ -1025,6 +1025,68 @@ document.getElementById("csvBtn")?.addEventListener("click", () => {
   a.click();
   URL.revokeObjectURL(url);
 });
+let centerMarker = null;
+
+function setMapCenter(lat, lng, label = "") {
+  currentCoords = { lat: Number(lat), lng: Number(lng) };
+  if (gmap && window.google?.maps) {
+    const pos = { lat: currentCoords.lat, lng: currentCoords.lng };
+    gmap.setCenter(pos);
+    gmap.setZoom(12);
+    if (!centerMarker) {
+      centerMarker = new google.maps.Marker({ position: pos, map: gmap, title: label || "Search center" });
+    } else {
+      centerMarker.setPosition(pos);
+    }
+  }
+  const note = document.getElementById("coordsNote");
+  if (note) note.textContent = `Pinned map center: ${currentCoords.lat.toFixed(4)}, ${currentCoords.lng.toFixed(4)}`;
+}
+
+async function pinLocationFromInput() {
+  const loc = document.getElementById("locationInput")?.value.trim();
+  if (!loc) return;
+  const topChip = document.getElementById("pinBtnTop");
+  if (topChip) topChip.textContent = loc;
+  setStatus("loading", `Pinning "${loc}"...`);
+
+  if (window.google?.maps?.Geocoder) {
+    const geocoder = new google.maps.Geocoder();
+    const hit = await new Promise((resolve) => {
+      geocoder.geocode({ address: loc }, (results, status) => {
+        if (status === "OK" && results?.[0]?.geometry?.location) {
+          const g = results[0].geometry.location;
+          resolve({ lat: g.lat(), lng: g.lng() });
+        } else {
+          resolve(null);
+        }
+      });
+    });
+    if (hit) {
+      setMapCenter(hit.lat, hit.lng, loc);
+      setStatus("ok", `Pinned ${loc}.`);
+      return;
+    }
+  }
+
+  try {
+    const res = await apiFetch(`/api/geocode?q=${encodeURIComponent(loc)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.detail || `HTTP ${res.status}`);
+    const lat = data?.lat ?? data?.location?.lat;
+    const lng = data?.lng ?? data?.location?.lng;
+    if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) {
+      throw new Error("Geocoder returned no coordinates.");
+    }
+    setMapCenter(lat, lng, loc);
+    setStatus("ok", `Pinned ${loc}.`);
+  } catch (err) {
+    setStatus("error", err?.message || "Could not pin location.");
+  }
+}
+
+document.getElementById("pinBtn")?.addEventListener("click", pinLocationFromInput);
+
 
 initMapView();
   </script>
