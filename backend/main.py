@@ -489,7 +489,7 @@ def _clean_phone_value(val):
     return s
 
 
-﻿async def _google_places_fallback(
+async def _google_places_fallback(
     query: str,
     location: str,
     lat: float,
