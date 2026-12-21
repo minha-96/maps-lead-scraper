@@ -489,7 +489,7 @@ def _clean_phone_value(val):
     return s
 
 
-async def _google_places_fallback(
+﻿async def _google_places_fallback(
     query: str,
     location: str,
     lat: float,
@@ -498,25 +498,40 @@ async def _google_places_fallback(
     limit: int,
     api_key: str,
 ) -> list[dict[str, Any]]:
+    api_key = (api_key or "").strip()
     if not api_key:
         return []
 
     target = max(1, int(limit or 25))
     radius_m = max(100, min(50000, int(radius_km * 1000)))
-    text_query = f"{query} in {location}".strip() if location else query
+    text_query = (f"{query} in {location}".strip() if location else (query or "")).strip()
+    if not text_query:
+        return []
+
+    try:
+        lat_f = float(lat)
+        lng_f = float(lng)
+        has_coords = (
+            math.isfinite(lat_f)
+            and math.isfinite(lng_f)
+            and not (lat_f == 0.0 and lng_f == 0.0)
+        )
+    except (TypeError, ValueError):
+        lat_f, lng_f, has_coords = 0.0, 0.0, False
+
     loc_parts = [p.strip() for p in (location or "").split(",") if p.strip()]
     default_country = loc_parts[-1] if loc_parts else ""
 
     results: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     next_page_token: str | None = None
-    max_pages = 3  # Legacy Text Search supports up to ~60 results across 3 pages
+    max_pages = 3
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=4.0)) as http_client:
-            for _ in range(max_pages):
+            for page in range(max_pages):
                 if next_page_token:
-                    await asyncio.sleep(2.0)  # Required so Google activates the token
+                    await asyncio.sleep(2.0)
                     params: dict[str, Any] = {
                         "pagetoken": next_page_token,
                         "key": api_key,
@@ -524,33 +539,28 @@ async def _google_places_fallback(
                 else:
                     params = {
                         "query": text_query,
-                        "location": f"{lat},{lng}",
-                        "radius": radius_m,
                         "key": api_key,
                     }
+                    if has_coords:
+                        params["location"] = f"{lat_f},{lng_f}"
+                        params["radius"] = radius_m
 
                 resp = await http_client.get(
                     "https://maps.googleapis.com/maps/api/place/textsearch/json",
                     params=params,
                 )
                 if resp.status_code != 200:
+                    print(f"[places-fallback] http={resp.status_code} page={page}")
                     break
 
                 data = resp.json() or {}
                 status = data.get("status")
-                if status == "INVALID_REQUEST" and next_page_token:
-                    await asyncio.sleep(2.0)
-                    resp = await http_client.get(
-                        "https://maps.googleapis.com/maps/api/place/textsearch/json",
-                        params=params,
-                    )
-                    if resp.status_code != 200:
-                        break
-                    data = resp.json() or {}
-                    status = data.get("status")
-
                 if status not in ("OK", "ZERO_RESULTS"):
-                    print(f"[places-fallback] status={status} msg={data.get('error_message')}")
+                    print(
+                        f"[places-fallback] status={status} msg={data.get('error_message')} "
+                        f"page={page} has_token={bool(next_page_token)} q_len={len(text_query)} "
+                        f"has_coords={has_coords} radius_m={radius_m} key_present={bool(api_key)}"
+                    )
                     break
 
                 for item in data.get("results") or []:
@@ -566,7 +576,7 @@ async def _google_places_fallback(
                     results.append({
                         "place_id": place_id,
                         "business_name": item.get("name") or "",
-                        "category": "shopping mall" if query.strip().lower() == "mall" else query,
+                        "category": "shopping mall" if (query or "").strip().lower() == "mall" else query,
                         "sub_niche": query,
                         "email": "",
                         "phone": None,
@@ -592,7 +602,7 @@ async def _google_places_fallback(
                 if not next_page_token:
                     break
     except Exception as exc:
-        print(f"[places-fallback] error={exc}")
+        print(f"[places-fallback] error={type(exc).__name__}: {exc}")
 
     return results
 
@@ -928,8 +938,14 @@ async def scrape_leads(req: ScrapeRequest, request: Request, _: str = Depends(ve
     ).strip()
 
     _is_mall_q = "mall" in (req.query or "").lower()
-    _non_mall_count = sum(1 for pl in (places or []) if (pl.get("sub_niche") or "").lower() in BAD_MALL_NICHES)
-    if not places or (_is_mall_q and maps_key and _non_mall_count >= max(1, len(places) // 2)):
+    _non_mall_count = sum(
+        1 for pl in (places or []) if (pl.get("sub_niche") or "").lower() in BAD_MALL_NICHES
+    )
+
+    if maps_key and (
+        not places
+        or (_is_mall_q and _non_mall_count >= max(1, len(places) // 2))
+    ):
         places = await _google_places_fallback(
             req.query, req.location, req.lat, req.lng, req.radius_km, req.limit, maps_key
         )
@@ -937,15 +953,25 @@ async def scrape_leads(req: ScrapeRequest, request: Request, _: str = Depends(ve
         extra = await _google_places_fallback(
             req.query, req.location, req.lat, req.lng, req.radius_km, req.limit, maps_key
         )
-        seen = {(p.get("business_name") or "").lower() for p in places}
+        seen = {
+            (
+                (p.get("business_name") or "").strip().lower(),
+                round(float(p.get("latitude") or 0), 3),
+                round(float(p.get("longitude") or 0), 3),
+            )
+            for p in places
+        }
         for p in extra:
-            k = (p.get("business_name") or "").lower()
-            if k and k not in seen:
-                seen.add(k)
+            key = (
+                (p.get("business_name") or "").strip().lower(),
+                round(float(p.get("latitude") or 0), 3),
+                round(float(p.get("longitude") or 0), 3),
+            )
+            if key[0] and key not in seen:
+                seen.add(key)
                 places.append(p)
                 if len(places) >= req.limit:
                     break
-
     sem = asyncio.Semaphore(6)
     processed = await asyncio.gather(*[_process_single_place(p, req, sem) for p in places])
     results = [r for r in processed if r is not None]
