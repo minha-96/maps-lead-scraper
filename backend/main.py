@@ -493,107 +493,90 @@ async def _google_places_fallback(
 ) -> list[dict[str, Any]]:
     if not api_key:
         return []
+
+    target = max(1, int(limit or 25))
     radius_m = max(100, min(50000, int(radius_km * 1000)))
     text_query = f"{query} in {location}".strip() if location else query
-    params = {
-        "query": text_query,
-        "location": f"{lat},{lng}",
-        "radius": radius_m,
-        "key": api_key,
-    }
     loc_parts = [p.strip() for p in (location or "").split(",") if p.strip()]
     default_country = loc_parts[-1] if loc_parts else ""
 
+    results: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    next_page_token: str | None = None
+    max_pages = 3  # Legacy Text Search supports up to ~60 results across 3 pages
+
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=4.0)) as http_client:
-            resp = await http_client.get(
-                "https://maps.googleapis.com/maps/api/place/textsearch/json",
-                params=params,
-            )
-            if resp.status_code != 200:
-                return []
-            data = resp.json() or {}
-            if data.get("status") not in ("OK", "ZERO_RESULTS"):
-                print(f"[places-fallback] status={data.get('status')} msg={data.get('error_message')}")
-                return []
+        async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=4.0)) as http_client:
+            for page in range(max_pages):
+                if next_page_token:
+                    await asyncio.sleep(2.0)  # Required so Google activates the token
+                    params = {
+                        "pagetoken": next_page_token,
+                        "key": api_key,
+                    }
+                else:
+                    params = {
+                        "query": text_query,
+                        "location": f"{lat},{lng}",
+                        "radius": radius_m,
+                        "key": api_key,
+                    }
 
-            raw_items = (data.get("results") or [])[:limit]
-            detail_sem = asyncio.Semaphore(6)
-
-            async def _fetch_details(pid: str) -> dict[str, str]:
-                if not pid:
-                    return {"website": "", "phone": _clean_phone_value("")}
-                async with detail_sem:
-                    try:
-                        d_resp = await http_client.get(
-                            "https://maps.googleapis.com/maps/api/place/details/json",
-                            params={
-                                "place_id": pid,
-                                "fields": "website,formatted_phone_number,international_phone_number",
-                                "key": api_key,
-                            },
-                        )
-                        if d_resp.status_code != 200:
-                            return {"website": "", "phone": _clean_phone_value("")}
-                        result = (d_resp.json() or {}).get("result") or {}
-                        website = (result.get("website") or "").strip()
-                        phone = (
-                            result.get("international_phone_number")
-                            or result.get("formatted_phone_number")
-                            or ""
-                        ).strip()
-                        return {"website": website, "phone": _clean_phone_value(phone)}
-                    except Exception:
-                        return {"website": "", "phone": _clean_phone_value("")}
-
-            place_ids = [(item.get("place_id") or "").strip() for item in raw_items]
-            details_list = await asyncio.gather(*[_fetch_details(pid) for pid in place_ids])
-
-            out: list[dict[str, Any]] = []
-            for item, details in zip(raw_items, details_list):
-                name = (item.get("name") or "").strip()
-                if not name:
-                    continue
-                loc = (item.get("geometry") or {}).get("location") or {}
-                el_lat = float(loc.get("lat", lat))
-                el_lng = float(loc.get("lng", lng))
-                address = (item.get("formatted_address") or location).strip()
-                addr_parts = [p.strip() for p in address.split(",") if p.strip()]
-                country = addr_parts[-1] if addr_parts else default_country
-                types = item.get("types") or []
-                sub_niche = next(
-                    (t for t in types if t not in ("point_of_interest", "establishment")),
-                    query,
+                resp = await http_client.get(
+                    "https://maps.googleapis.com/maps/api/place/textsearch/json",
+                    params=params,
                 )
-                place_id = (item.get("place_id") or "").strip()
-                website = details["website"]
-                if website and not website.startswith(("http://", "https://")):
-                    website = f"https://{website}"
+                if resp.status_code != 200:
+                    break
 
-                out.append({
-                    "place_id": f"gplaces_{place_id}" if place_id else f"gplaces_{len(out) + 1}",
-                    "business_name": name,
-                    "category": "shopping mall" if query.strip().lower() == "mall" else query,
-                    "sub_niche": sub_niche,
-                    "email": "",
-                    "phone": _clean_phone_value(details["phone"]),
-                    "website": website,
-                    "address": address,
-                    "country": country,
-                    "latitude": round(el_lat, 6),
-                    "longitude": round(el_lng, 6),
-                    "maps_url": (
-                        f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}"
-                        + (f"&query_place_id={place_id}" if place_id else "")
-                    ),
-                    "rating": float(item.get("rating") or 0.0),
-                    "location_searched": location,
-                    "skip_web_lookup": True,
-                })
-            return out
+                data = resp.json() or {}
+                status = data.get("status")
+                if status == "INVALID_REQUEST" and next_page_token:
+                    # Token wasn't ready yet on the first retry; give it one more beat
+                    await asyncio.sleep(2.0)
+                    resp = await http_client.get(
+                        "https://maps.googleapis.com/maps/api/place/textsearch/json",
+                        params=params,
+                    )
+                    if resp.status_code != 200:
+                        break
+                    data = resp.json() or {}
+                    status = data.get("status")
+
+                if status not in ("OK", "ZERO_RESULTS"):
+                    print(f"[places-fallback] status={status} msg={data.get('error_message')}")
+                    break
+
+                for item in data.get("results") or []:
+                    place_id = item.get("place_id")
+                    if place_id and place_id in seen_ids:
+                        continue
+                    if place_id:
+                        seen_ids.add(place_id)
+
+                    geom = (item.get("geometry") or {}).get("location") or {}
+                    results.append({
+                        "place_id": place_id,
+                        "business_name": item.get("name") or "",
+                        "address": item.get("formatted_address") or "",
+                        "latitude": geom.get("lat"),
+                        "longitude": geom.get("lng"),
+                        "rating": item.get("rating"),
+                        "user_ratings_total": item.get("user_ratings_total"),
+                        "types": item.get("types") or [],
+                        "country": default_country,
+                        "source": "google_places_fallback",
+                    })
+                    if len(results) >= target:
+                        return results
+
+                next_page_token = data.get("next_page_token")
+                if not next_page_token:
+                    break
     except Exception as exc:
-        print(f"[places-fallback] error: {type(exc).__name__}: {exc}")
-        return []
+        print(f"[places-fallback] error={exc}")
+
+    return results
 
 
 async def fetch_maps_places(
