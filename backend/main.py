@@ -530,31 +530,40 @@ async def _google_places_fallback(
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=4.0)) as http_client:
             for page in range(max_pages):
-                if next_page_token:
-                    await asyncio.sleep(2.0)
-                    params: dict[str, Any] = {
-                        "pagetoken": next_page_token,
-                        "key": api_key,
-                    }
-                else:
-                    params = {
-                        "query": text_query,
-                        "key": api_key,
-                    }
-                    if has_coords:
-                        params["location"] = f"{lat_f},{lng_f}"
-                        params["radius"] = radius_m
-
-                resp = await http_client.get(
-                    "https://maps.googleapis.com/maps/api/place/textsearch/json",
-                    params=params,
-                )
-                if resp.status_code != 200:
-                    print(f"[places-fallback] http={resp.status_code} page={page}")
+                delays = [2.5, 4.0, 6.0] if next_page_token else [0.0]
+                data = None
+                status = None
+                for attempt, delay in enumerate(delays):
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                    if next_page_token:
+                        params: dict[str, Any] = {
+                            "pagetoken": next_page_token,
+                            "key": api_key,
+                        }
+                    else:
+                        params = {
+                            "query": text_query,
+                            "key": api_key,
+                        }
+                        if has_coords:
+                            params["location"] = f"{lat_f},{lng_f}"
+                            params["radius"] = radius_m
+                    resp = await http_client.get(
+                        "https://maps.googleapis.com/maps/api/place/textsearch/json",
+                        params=params,
+                    )
+                    if resp.status_code != 200:
+                        print(f"[places-fallback] http={resp.status_code} page={page}")
+                        data = None
+                        break
+                    data = resp.json() or {}
+                    status = data.get("status")
+                    if status == "INVALID_REQUEST" and next_page_token and attempt < len(delays) - 1:
+                        continue
                     break
-
-                data = resp.json() or {}
-                status = data.get("status")
+                if data is None:
+                    break
                 if status not in ("OK", "ZERO_RESULTS"):
                     print(
                         f"[places-fallback] status={status} msg={data.get('error_message')} "
