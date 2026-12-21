@@ -209,7 +209,13 @@
       font-weight: 600;
       max-width: min(520px, calc(100vw - var(--drawer-w) - 48px));
       box-shadow: var(--shadow-sm);
-    }
+    
+  position: fixed !important;
+  top: 72px !important;
+  left: 50% !important;
+  transform: translateX(-50%) !important;
+  z-index: 9999 !important;
+}
     .status-loading { display: flex; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe; }
     .status-error { display: flex; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
     .status-ok { display: flex; background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; }
@@ -560,7 +566,7 @@
             <div class="panel-body">
               <label class="field-label" for="locationInput">City / Region / Country</label>
               <input id="locationInput" type="text" value="Bengaluru, Karnataka, India" required />
-              <button id="pinBtn" class="btn btn-secondary btn-block" type="button">Pin Location on Map</button>
+              <div style="display:flex;gap:8px;"><button id="pinBtn" class="btn btn-secondary" style="flex:1;" type="button">Pin Location on Map</button><button id="gpsBtn" class="btn btn-secondary" style="flex:1;" type="button">Go to Current Location</button></div>
 
               <div class="row-2">
                 <div>
@@ -1197,5 +1203,107 @@
       document.body.appendChild(script);
     })();
   </script>
+
+<script>
+(() => {
+  if (window.__globePinWired) return;
+  window.__globePinWired = true;
+  let pinModeActive = false, pinClickListener = null, activePinMarker = null;
+
+  function getMap() {
+    if (typeof gmap !== "undefined" && gmap) return gmap;
+    if (window.gmap) return window.gmap;
+    return null;
+  }
+
+  function setPinnedCoords(lat, lng, label) {
+    const nLat = Number(lat), nLng = Number(lng);
+    if (!Number.isFinite(nLat) || !Number.isFinite(nLng)) return;
+    window.pinnedLat = nLat;
+    window.pinnedLng = nLng;
+    const map = getMap();
+    if (map) {
+      map.panTo({ lat: nLat, lng: nLng });
+      if (map.getZoom && map.getZoom() < 13) map.setZoom(14);
+      if (window.google && google.maps) {
+        if (activePinMarker) activePinMarker.setMap(null);
+        activePinMarker = new google.maps.Marker({
+          position: { lat: nLat, lng: nLng },
+          map,
+          title: label || "Pinned Location",
+          draggable: true,
+        });
+        activePinMarker.addListener("dragend", (ev) => {
+          if (ev.latLng) setPinnedCoords(ev.latLng.lat(), ev.latLng.lng(), "Pinned Location");
+        });
+      }
+    }
+    document.querySelectorAll("*").forEach((el) => {
+      if (el.children.length === 0 && /Pinned map center:/i.test(el.textContent || "")) {
+        el.textContent = "Pinned map center: " + nLat.toFixed(4) + ", " + nLng.toFixed(4);
+      }
+    });
+  }
+
+  function togglePinMode() {
+    const map = getMap();
+    if (!map || !window.google || !google.maps) {
+      if (typeof setStatus === "function") setStatus("error", "Map is still loading.");
+      return;
+    }
+    pinModeActive = !pinModeActive;
+    const btn = document.getElementById("pinBtn");
+    if (btn) btn.textContent = pinModeActive ? "Click Map to Drop Pin..." : "Pin Location on Map";
+    if (pinModeActive) {
+      if (typeof setStatus === "function") setStatus("loading", "Click anywhere on the map to drop your pin.");
+      if (pinClickListener) google.maps.event.removeListener(pinClickListener);
+      pinClickListener = map.addListener("click", (ev) => {
+        if (!ev.latLng) return;
+        setPinnedCoords(ev.latLng.lat(), ev.latLng.lng(), "Pinned Location");
+        pinModeActive = false;
+        if (btn) btn.textContent = "Pin Location on Map";
+        google.maps.event.removeListener(pinClickListener);
+        pinClickListener = null;
+        if (typeof setStatus === "function") {
+          setStatus("ok", "Pinned " + ev.latLng.lat().toFixed(4) + ", " + ev.latLng.lng().toFixed(4) + ".");
+        }
+      });
+    } else if (pinClickListener) {
+      google.maps.event.removeListener(pinClickListener);
+      pinClickListener = null;
+    }
+  }
+
+  window.togglePinMode = togglePinMode;
+  window.setPinnedCoords = setPinnedCoords;
+
+  document.getElementById("pinBtn")?.addEventListener("click", togglePinMode);
+  document.getElementById("pinBtnTop")?.addEventListener("click", togglePinMode);
+  document.getElementById("gpsBtn")?.addEventListener("click", () => {
+    if (!navigator.geolocation) {
+      if (typeof setStatus === "function") setStatus("error", "Geolocation not supported.");
+      return;
+    }
+    const btn = document.getElementById("gpsBtn");
+    if (btn) btn.disabled = true;
+    if (typeof setStatus === "function") setStatus("loading", "Detecting current GPS location...");
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        if (btn) btn.disabled = false;
+        setPinnedCoords(pos.coords.latitude, pos.coords.longitude, "Current Location");
+        if (typeof setStatus === "function") setStatus("ok", "Jumped to current location.");
+      },
+      (err) => {
+        if (btn) btn.disabled = false;
+        if (typeof setStatus === "function") {
+          setStatus("error", err.code === 1 ? "Location permission denied." : "Could not get GPS location.");
+        }
+      },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  });
+})();
+</script>
+
 </body>
 </html>
