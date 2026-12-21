@@ -472,7 +472,28 @@
       .nav-tabs { display: none; }
       .results-sheet { right: 0; }
     }
-  </style>
+  /* Floating status banner above leads bar */
+.status-banner, #statusBanner, [class*="status-toast"], [class*="search-status"] {
+  position: fixed !important;
+  top: 76px !important;
+  left: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  transform: translateX(-50%) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  width: fit-content !important;
+  max-width: min(88vw, 520px) !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: 44px !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  z-index: 2147483647 !important;
+  pointer-events: none !important;
+}
+</style>
 </head>
 <body>
   <header class="topbar">
