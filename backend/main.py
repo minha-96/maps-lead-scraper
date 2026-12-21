@@ -613,6 +613,74 @@ async def _google_places_fallback(
     except Exception as exc:
         print(f"[places-fallback] error={type(exc).__name__}: {exc}")
 
+    if len(results) < target and query:
+        seen_names = {
+            (r.get("business_name") or "").strip().lower()
+            for r in results
+            if (r.get("business_name") or "").strip()
+        }
+        extra_queries = [
+            f"{query} near {location}".strip() if location else f"{query} near me",
+            f"best {query} in {location}".strip() if location else f"top {query}",
+        ]
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(12.0, connect=4.0)) as http_client:
+                for alt_q in extra_queries:
+                    if len(results) >= target or alt_q.lower() == text_query.lower():
+                        continue
+                    params = {"query": alt_q, "key": api_key}
+                    if has_coords:
+                        params["location"] = f"{lat_f},{lng_f}"
+                        params["radius"] = radius_m
+                    resp = await http_client.get(
+                        "https://maps.googleapis.com/maps/api/place/textsearch/json",
+                        params=params,
+                    )
+                    if resp.status_code != 200:
+                        continue
+                    data = resp.json() or {}
+                    if data.get("status") != "OK":
+                        continue
+                    for item in data.get("results") or []:
+                        place_id = item.get("place_id")
+                        name = (item.get("name") or "").strip()
+                        name_key = name.lower()
+                        if (place_id and place_id in seen_ids) or (name_key and name_key in seen_names):
+                            continue
+                        if place_id:
+                            seen_ids.add(place_id)
+                        if name_key:
+                            seen_names.add(name_key)
+                        geom = (item.get("geometry") or {}).get("location") or {}
+                        el_lat = geom.get("lat")
+                        el_lng = geom.get("lng")
+                        results.append({
+                            "place_id": place_id,
+                            "business_name": name,
+                            "category": "shopping mall" if (query or "").strip().lower() == "mall" else query,
+                            "sub_niche": query,
+                            "email": "",
+                            "phone": None,
+                            "website": "",
+                            "address": item.get("formatted_address") or "",
+                            "country": default_country,
+                            "latitude": el_lat,
+                            "longitude": el_lng,
+                            "maps_url": (
+                                f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}"
+                                if el_lat is not None and el_lng is not None
+                                else ""
+                            ),
+                            "rating": item.get("rating") or 0.0,
+                            "user_ratings_total": item.get("user_ratings_total"),
+                            "types": item.get("types") or [],
+                            "source": "google_places_fallback",
+                        })
+                        if len(results) >= target:
+                            return results
+        except Exception as exc:
+            print(f"[places-fallback] topup error={type(exc).__name__}: {exc}")
+
     return results
 
 
