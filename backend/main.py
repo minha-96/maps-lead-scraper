@@ -42,7 +42,11 @@ app = FastAPI(title="Worldwide Maps Lead Scraper API")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["https://maps-lead-scraper.minharafeek96.workers.dev", "http://localhost:3000", "http://127.0.0.1:8787"],
+    allow_origins=[
+        "https://maps-lead-scraper.minharafeek96.workers.dev",
+        "http://localhost:3000",
+        "http://127.0.0.1:8787",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -108,6 +112,12 @@ CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
 
 EXCLUDED_NICHES_BY_QUERY: dict[str, set[str]] = {
     "it": {"restaurant", "fast_food", "cafe", "coffee_shop", "bar", "pub", "hotel", "guest_house", "hostel"},
+}
+
+BAD_MALL_NICHES = {
+    "suburb", "quarter", "residential", "primary", "secondary", "tertiary",
+    "construction", "administrative", "city", "town", "village", "hamlet",
+    "road", "unclassified",
 }
 
 NOISE_TYPES = {
@@ -479,9 +489,6 @@ def _clean_phone_value(val):
     return s
 
 
-BAD_MALL_NICHES = {"suburb", "quarter", "residential", "primary", "secondary", "tertiary", "construction", "administrative", "city", "town", "village", "hamlet", "road", "unclassified"}
-
-
 async def _google_places_fallback(
     query: str,
     location: str,
@@ -507,10 +514,10 @@ async def _google_places_fallback(
 
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(15.0, connect=4.0)) as http_client:
-            for page in range(max_pages):
+            for _ in range(max_pages):
                 if next_page_token:
                     await asyncio.sleep(2.0)  # Required so Google activates the token
-                    params = {
+                    params: dict[str, Any] = {
                         "pagetoken": next_page_token,
                         "key": api_key,
                     }
@@ -532,7 +539,6 @@ async def _google_places_fallback(
                 data = resp.json() or {}
                 status = data.get("status")
                 if status == "INVALID_REQUEST" and next_page_token:
-                    # Token wasn't ready yet on the first retry; give it one more beat
                     await asyncio.sleep(2.0)
                     resp = await http_client.get(
                         "https://maps.googleapis.com/maps/api/place/textsearch/json",
@@ -555,16 +561,28 @@ async def _google_places_fallback(
                         seen_ids.add(place_id)
 
                     geom = (item.get("geometry") or {}).get("location") or {}
+                    el_lat = geom.get("lat")
+                    el_lng = geom.get("lng")
                     results.append({
                         "place_id": place_id,
                         "business_name": item.get("name") or "",
+                        "category": "shopping mall" if query.strip().lower() == "mall" else query,
+                        "sub_niche": query,
+                        "email": "",
+                        "phone": None,
+                        "website": "",
                         "address": item.get("formatted_address") or "",
-                        "latitude": geom.get("lat"),
-                        "longitude": geom.get("lng"),
-                        "rating": item.get("rating"),
+                        "country": default_country,
+                        "latitude": el_lat,
+                        "longitude": el_lng,
+                        "maps_url": (
+                            f"https://www.google.com/maps/search/?api=1&query={el_lat},{el_lng}"
+                            if el_lat is not None and el_lng is not None
+                            else ""
+                        ),
+                        "rating": item.get("rating") or 0.0,
                         "user_ratings_total": item.get("user_ratings_total"),
                         "types": item.get("types") or [],
-                        "country": default_country,
                         "source": "google_places_fallback",
                     })
                     if len(results) >= target:
@@ -818,49 +836,47 @@ async def enrich_lead(
     prompt = f"""
 Query: {query}
 Business: {place.get("business_name")}
-Website: {place.get("website")}
-Found emails: {emails}
-Found phones: {phones}
-Website text: {text}
-Extract valid contact emails, phone numbers, official website if mentioned, sub_niche, and lead_score (0-100).
+Website: {place.get("website") or ""}
+Emails found: {emails}
+Phones found: {phones}
+Page text: {text[:2500]}
 """
     try:
-        resp = await client.aio.models.generate_content(
+        response = await asyncio.to_thread(
+            client.models.generate_content,
             model="gemini-2.5-flash",
             contents=prompt,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
                 response_schema=EnrichedContact,
-                temperature=0.1,
             ),
         )
-        parsed = EnrichedContact.model_validate_json(resp.text or "{}")
-        parsed.emails = sorted(set(emails + [e.lower().strip() for e in parsed.emails if "@" in e]))
-        merged_phones = list(phones)
-        for p in parsed.phones:
-            p_clean = p.strip()
-            if p_clean and p_clean not in merged_phones:
-                merged_phones.append(p_clean)
-        parsed.phones = merged_phones
-        if not parsed.website and place.get("website"):
-            parsed.website = place["website"]
-        return parsed
+        parsed = response.parsed
+        if isinstance(parsed, EnrichedContact):
+            return parsed
     except Exception:
-        return EnrichedContact(
-            emails=emails,
-            phones=phones or ([place["phone"]] if place.get("phone") else []),
-            website=place.get("website") or "",
-            sub_niche=place.get("sub_niche") or query,
-            lead_score=fallback_score,
-        )
+        pass
+    return EnrichedContact(
+        emails=emails,
+        phones=phones or ([place["phone"]] if place.get("phone") else []),
+        website=place.get("website") or "",
+        sub_niche=place.get("sub_niche") or query,
+        lead_score=fallback_score,
+    )
 
 
-async def _process_single_place(place: dict[str, Any], req: ScrapeRequest, sem: asyncio.Semaphore) -> dict[str, Any] | None:
+async def _process_single_place(
+    place: dict[str, Any],
+    req: ScrapeRequest,
+    sem: asyncio.Semaphore,
+) -> dict[str, Any] | None:
     async with sem:
         business_name = (place.get("business_name") or "").strip()
+        if not business_name:
+            return None
+
         website = (place.get("website") or "").strip()
-        skip_lookup = bool(place.get("skip_web_lookup"))
-        if not website and not skip_lookup and business_name:
+        if not website and req.limit <= 50:
             website = await find_official_website(business_name, req.location)
 
         if website:
@@ -904,19 +920,31 @@ async def scrape_leads(req: ScrapeRequest, request: Request, _: str = Depends(ve
     places = await fetch_maps_places(
         req.query, req.location, req.lat, req.lng, req.radius_km, req.limit
     )
-    # mall_places_check: prefer Google Places if existing results are mostly non-mall/noise
+    maps_key = (
+        request.headers.get("x-maps-api-key")
+        or GOOGLE_MAPS_API_KEY
+        or os.getenv("MAPS_API_KEY")
+        or ""
+    ).strip()
+
     _is_mall_q = "mall" in (req.query or "").lower()
-    _non_mall_count = sum(1 for pl in (places or []) if (pl.get("sub_niche") or "").lower() in BAD_MALL_NICHES) if "BAD_MALL_NICHES" in globals() else 0
+    _non_mall_count = sum(1 for pl in (places or []) if (pl.get("sub_niche") or "").lower() in BAD_MALL_NICHES)
     if not places or (_is_mall_q and maps_key and _non_mall_count >= max(1, len(places) // 2)):
-        maps_key = (
-            request.headers.get("x-maps-api-key")
-            or GOOGLE_MAPS_API_KEY
-            or os.getenv("MAPS_API_KEY")
-            or ""
-        ).strip()
         places = await _google_places_fallback(
             req.query, req.location, req.lat, req.lng, req.radius_km, req.limit, maps_key
         )
+    elif maps_key and len(places) < req.limit:
+        extra = await _google_places_fallback(
+            req.query, req.location, req.lat, req.lng, req.radius_km, req.limit, maps_key
+        )
+        seen = {(p.get("business_name") or "").lower() for p in places}
+        for p in extra:
+            k = (p.get("business_name") or "").lower()
+            if k and k not in seen:
+                seen.add(k)
+                places.append(p)
+                if len(places) >= req.limit:
+                    break
 
     sem = asyncio.Semaphore(6)
     processed = await asyncio.gather(*[_process_single_place(p, req, sem) for p in places])
