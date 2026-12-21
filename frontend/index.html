@@ -1154,5 +1154,48 @@
     const userLabel = document.getElementById("userLabel");
     if (userLabel) userLabel.textContent = sessionStorage.getItem(USER_KEY) || localStorage.getItem(USER_KEY) || "";
   </script>
+<script>
+    (async function loadGoogleMaps() {
+      if (window.google?.maps) {
+        window.initMap?.();
+        return;
+      }
+
+      let apiKey = (localStorage.getItem(MAPS_KEY_STORAGE) || "").trim();
+      if (!apiKey) {
+        try {
+          const res = await apiFetch("/api/maps-config");
+          if (res.ok) {
+            const cfg = await res.json();
+            apiKey = (cfg.apiKey || cfg.api_key || cfg.maps_api_key || "").trim();
+          }
+        } catch (_) {}
+      }
+
+      if (!apiKey) {
+        setStatus("error", "No Google Maps API key found. Add one in Settings or /api/maps-config.");
+        return;
+      }
+
+      window.initMap = function () {
+        const mapEl = document.getElementById("map");
+        if (!mapEl) return;
+        gmap = new google.maps.Map(mapEl, {
+          center: currentCoords,
+          zoom: 12,
+          mapTypeId: "roadmap"
+        });
+        infoWindow = new google.maps.InfoWindow();
+        if (currentLeads.length) updateMapMarkers(getFilteredLeads());
+      };
+
+      const script = document.createElement("script");
+      script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&callback=initMap`;
+      script.async = true;
+      script.defer = true;
+      script.onerror = () => setStatus("error", "Failed to load Google Maps script.");
+      document.body.appendChild(script);
+    })();
+  </script>
 </body>
 </html>
