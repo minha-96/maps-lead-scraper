@@ -859,236 +859,300 @@
 
     function getQuota() { const v = parseInt(localStorage.getItem(QUOTA_STORAGE) || "100", 10); return v > 0 ? v : 100; }
     function renderUsage() {
-      const history = getSearchHistory(), quota = getQuota();
+      const history = getSearchHistory();
+      const quota = getQuota();
+      const used = history.length;
       const totalLeads = history.reduce((s, h) => s + (h.resultsCount || 0), 0);
-      document.getElementById("statSearchesUsed").textContent = history.length;
+      const remaining = Math.max(0, quota - used);
+      const pct = Math.min(100, Math.round((used / quota) * 100));
+
+      document.getElementById("statSearchesUsed").textContent = used;
       document.getElementById("statSearchQuota").textContent = quota;
       document.getElementById("statLeadsTotal").textContent = totalLeads;
-      document.getElementById("statRemaining").textContent = Math.max(0, quota - history.length);
-      document.getElementById("usageProgressBar").style.width = `${Math.min(100, Math.round((history.length / quota) * 100))}%`;
-      const canvas = document.getElementById("usageChart");
-      if (!canvas || typeof Chart === "undefined") return;
+      document.getElementById("statRemaining").textContent = remaining;
+      document.getElementById("usageProgressBar").style.width = `${pct}%`;
+
+      const ctx = document.getElementById("usageChart")?.getContext("2d");
+      if (!ctx) return;
       if (usageChartInstance) usageChartInstance.destroy();
-      usageChartInstance = new Chart(canvas, {
+
+      const recent = history.slice(0, 10).reverse();
+      usageChartInstance = new Chart(ctx, {
         type: "bar",
-        data: { labels: ["Total"], datasets: [{ label: "Leads", data: [totalLeads], backgroundColor: "#1f6f54" }] },
-        options: { responsive: true, maintainAspectRatio: false },
+        data: {
+          labels: recent.map((h) => `${h.query} (${h.location.split(",")[0]})`),
+          datasets: [{
+            label: "Leads Found",
+            data: recent.map((h) => h.resultsCount || 0),
+            backgroundColor: "#1f6f54",
+            borderRadius: 6
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: { y: { beginAtZero: true } }
+        }
       });
     }
 
+    // Settings
     function loadSettingsUI() {
       document.getElementById("mapsApiKeyInput").value = localStorage.getItem(MAPS_KEY_STORAGE) || "";
       document.getElementById("quotaInput").value = getQuota();
       document.getElementById("settingsStatus").textContent = "";
     }
-    document.getElementById("toggleApiKeyBtn").addEventListener("click", () => {
+
+    document.getElementById("toggleApiKeyBtn").addEventListener("click", (e) => {
       const inp = document.getElementById("mapsApiKeyInput");
-      inp.type = inp.type === "password" ? "text" : "password";
+      const isPass = inp.type === "password";
+      inp.type = isPass ? "text" : "password";
+      e.target.textContent = isPass ? "Hide" : "Show";
     });
+
     document.getElementById("saveSettingsBtn").addEventListener("click", () => {
-      const k = document.getElementById("mapsApiKeyInput").value.trim();
-      if (k) localStorage.setItem(MAPS_KEY_STORAGE, k); else localStorage.removeItem(MAPS_KEY_STORAGE);
-      localStorage.setItem(QUOTA_STORAGE, String(parseInt(document.getElementById("quotaInput").value, 10) || 100));
+      const key = document.getElementById("mapsApiKeyInput").value.trim();
+      const quota = parseInt(document.getElementById("quotaInput").value, 10) || 100;
+      if (key) localStorage.setItem(MAPS_KEY_STORAGE, key);
+      else localStorage.removeItem(MAPS_KEY_STORAGE);
+      localStorage.setItem(QUOTA_STORAGE, String(quota));
       document.getElementById("settingsStatus").textContent = "Settings saved.";
     });
+
     document.getElementById("clearApiKeyBtn").addEventListener("click", () => {
       localStorage.removeItem(MAPS_KEY_STORAGE);
       document.getElementById("mapsApiKeyInput").value = "";
       document.getElementById("settingsStatus").textContent = "API key cleared.";
     });
 
+    // Helper: Safely read business name from API response
+    function getLeadName(lead) {
+      return lead.business_name || lead.name || lead.title || "—";
+    }
+
+    function formatDisplayUrl(url) {
+      if (!url) return "";
+      return url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, "");
+    }
+
+    // Filter + Search leads in table
+    function getFilteredLeads() {
+      const onlyWeb = document.getElementById("onlyWebsiteCheck")?.checked;
+      const onlyEmail = document.getElementById("onlyEmailCheck")?.checked;
+      const highValue = document.getElementById("highValueOnlyCheck")?.checked;
+      const q = (document.getElementById("tableQuickSearch")?.value || "").trim().toLowerCase();
+
+      return currentLeads.filter((lead) => {
+        const hasWeb = !!(lead.website && String(lead.website).trim());
+        const hasEmail = !!(lead.email && String(lead.email).trim());
+        const hasPhone = !!(lead.phone && String(lead.phone).trim());
+
+        if (onlyWeb && !hasWeb) return false;
+        if (onlyEmail && !hasEmail) return false;
+        if (highValue && !(hasPhone && hasWeb)) return false;
+
+        if (q) {
+          const hay = [
+            getLeadName(lead),
+            lead.category,
+            lead.phone,
+            lead.email,
+            lead.website,
+            lead.address
+          ].join(" ").toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    // Render Leads Table & Addresses Panel
     function renderLeads(leads) {
       currentLeads = Array.isArray(leads) ? leads : [];
-      document.getElementById("leadsCountBadge").textContent = currentLeads.length;
-      document.getElementById("leadsTitle").textContent = `Leads (${currentLeads.length})`;
-      document.getElementById("csvBtn").disabled = currentLeads.length === 0;
+      const filtered = getFilteredLeads();
+
+      document.getElementById("leadsCountBadge").textContent = filtered.length;
+      document.getElementById("leadsTitle").textContent = `Leads (${filtered.length})`;
+      document.getElementById("csvBtn").disabled = filtered.length === 0;
+
       const tbody = document.getElementById("leadsBody");
-      if (!currentLeads.length) {
-        tbody.innerHTML = `<tr><td colspan="8" class="empty-cell">No leads in this run.</td></tr>`;
-        return;
+      if (!filtered.length) {
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-cell">No leads match the current search/filters.</td></tr>`;
+      } else {
+        tbody.innerHTML = filtered.map((lead, idx) => {
+          const name = escapeHtml(getLeadName(lead));
+          const category = escapeHtml(lead.category || "—");
+          const phone = lead.phone ? escapeHtml(lead.phone) : "—";
+          const email = lead.email ? escapeHtml(lead.email) : "—";
+          const address = escapeHtml(lead.address || "—");
+
+          const websiteHtml = lead.website
+            ? `<a href="${escapeHtml(lead.website)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(lead.website)}">${escapeHtml(formatDisplayUrl(lead.website))}</a>`
+            : "—";
+
+          const mapsHtml = lead.maps_url
+            ? `<a href="${escapeHtml(lead.maps_url)}" target="_blank" rel="noopener noreferrer">Open</a>`
+            : "—";
+
+          return `
+            <tr>
+              <td>${idx + 1}</td>
+              <td style="font-weight:600;">${name}</td>
+              <td>${category}</td>
+              <td style="white-space:nowrap;">${phone}</td>
+              <td>${email}</td>
+              <td>${websiteHtml}</td>
+              <td>${address}</td>
+              <td>${mapsHtml}</td>
+            </tr>
+          `;
+        }).join("");
       }
-      tbody.innerHTML = currentLeads.map((r, i) => `
-        <tr>
-          <td>${i + 1}</td>
-          <td>${escapeHtml(r.name || "")}</td>
-          <td>${escapeHtml(r.category || "")}</td>
-          <td>${escapeHtml(r.phone || "")}</td>
-          <td>${escapeHtml(r.email || "")}</td>
-          <td>${r.website ? `<a href="${escapeHtml(r.website)}" target="_blank" rel="noopener">${escapeHtml(r.website)}</a>` : ""}</td>
-          <td>${escapeHtml(r.address || "")}</td>
-          <td>${r.maps_url ? `<a href="${escapeHtml(r.maps_url)}" target="_blank" rel="noopener">Open</a>` : ""}</td>
-        </tr>`).join("");
+
+      // Update Addresses panel
+      const addrPanel = document.getElementById("addressesPanel");
+      if (addrPanel) {
+        addrPanel.innerHTML = filtered.length
+          ? filtered.map((l, i) => `<div><strong>${i + 1}. ${escapeHtml(getLeadName(l))}:</strong> ${escapeHtml(l.address || "—")}</div>`).join("")
+          : "No addresses to display.";
+      }
+
+      // Plot markers on map if loaded
+      if (gmap && window.google?.maps) {
+        updateMapMarkers(filtered);
+      }
     }
 
-    document.getElementById("radiusInput").addEventListener("input", syncDiameterNote);
+    let mapMarkers = [];
+    function updateMapMarkers(leads) {
+      mapMarkers.forEach((m) => m.setMap(null));
+      mapMarkers = [];
+      leads.forEach((lead) => {
+        if (typeof lead.latitude !== "number" || typeof lead.longitude !== "number") return;
+        const marker = new google.maps.Marker({
+          position: { lat: lead.latitude, lng: lead.longitude },
+          map: gmap,
+          title: getLeadName(lead)
+        });
+        marker.addListener("click", () => {
+          infoWindow?.setContent(`
+            <div style="font-size:12px;line-height:1.4;">
+              <strong>${escapeHtml(getLeadName(lead))}</strong><br/>
+              ${escapeHtml(lead.category || "")}<br/>
+              ${escapeHtml(lead.phone || "")}
+            </div>
+          `);
+          infoWindow?.open(gmap, marker);
+        });
+        mapMarkers.push(marker);
+      });
+    }
+
+    // Re-render when filters or quick search change
+    ["onlyWebsiteCheck", "onlyEmailCheck", "highValueOnlyCheck"].forEach((id) => {
+      document.getElementById(id)?.addEventListener("change", () => renderLeads(currentLeads));
+    });
+    document.getElementById("tableQuickSearch")?.addEventListener("input", () => renderLeads(currentLeads));
+
+    // Toggle Leads Table vs Addresses tab
+    document.getElementById("tabLeadsBtn")?.addEventListener("click", () => {
+      document.getElementById("addressesPanel").style.display = "none";
+      document.querySelector("#resultsSheet table").style.display = "";
+    });
+    document.getElementById("tabAddressesBtn")?.addEventListener("click", () => {
+      document.getElementById("addressesPanel").style.display = "block";
+      document.querySelector("#resultsSheet table").style.display = "none";
+    });
+
+    // CSV Export (matches backend columns)
+    document.getElementById("csvBtn")?.addEventListener("click", () => {
+      const leads = getFilteredLeads();
+      if (!leads.length) return;
+
+      const columns = [
+        "business_name", "category", "sub_niche", "email", "phone",
+        "website", "address", "country", "latitude", "longitude",
+        "maps_url", "rating", "lead_score"
+      ];
+      const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const csv = [
+        columns.map(esc).join(","),
+        ...leads.map((l) => columns.map((c) => esc(c === "business_name" ? getLeadName(l) : l[c])).join(","))
+      ].join("\r\n");
+
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "globaleads_export.csv";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    });
+
+    // Radius diameter sync
+    document.getElementById("radiusInput")?.addEventListener("input", syncDiameterNote);
+
+    // Search form submit (/scrape)
+    document.getElementById("searchForm")?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const query = document.getElementById("queryInput").value.trim();
+      const location = document.getElementById("locationInput").value.trim();
+      const radius_km = parseFloat(document.getElementById("radiusInput").value) || 10;
+      const limit = parseInt(document.getElementById("limitInput").value, 10) || 25;
+      const scrape_emails = !!document.getElementById("scrapeEmailsCheck").checked;
+
+      const btn = document.getElementById("searchBtn");
+      btn.disabled = true;
+      setStatus("loading", `Searching "${query}" near ${location}...`);
+
+      try {
+        const res = await apiFetch("/scrape", {
+          method: "POST",
+          body: JSON.stringify({
+            query,
+            location,
+            lat: currentCoords.lat,
+            lng: currentCoords.lng,
+            radius_km,
+            limit,
+            scrape_emails
+          })
+        });
+        if (!res.ok) throw new Error(`Server returned ${res.status}`);
+        const data = await res.json();
+        const leads = Array.isArray(data.leads) ? data.leads : [];
+
+        renderLeads(leads);
+        toggleSheet(true);
+        setStatus("ok", `Found ${leads.length} leads.`);
+
+        // Save to history
+        const history = getSearchHistory();
+        history.unshift({
+          id: Date.now(),
+          timestamp: Date.now(),
+          query,
+          location,
+          resultsCount: leads.length,
+          leads
+        });
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 50)));
+        updateHistoryBadge();
+      } catch (err) {
+        setStatus("error", err.message || "Search failed.");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // Init
     syncDiameterNote();
     updateHistoryBadge();
-async function initMapView() {
-  const mapEl = document.getElementById("map");
-  if (!mapEl) return;
-  const center = { lat: Number(currentCoords.lat), lng: Number(currentCoords.lng) };
-  let apiKey = (localStorage.getItem(MAPS_KEY_STORAGE) || "").trim();
-
-  if (!apiKey) {
-    try {
-      const res = await apiFetch("/api/maps-config");
-      if (res.ok) {
-        const cfg = await res.json().catch(() => ({}));
-        apiKey = (cfg?.googleMapsApiKey || cfg?.apiKey || cfg?.api_key || "").trim();
-      }
-    } catch (_) {}
-  }
-
-  if (!apiKey) {
-    setStatus("error", "No Google Maps API key found. Add one in Settings or /api/maps-config.");
-    return;
-  }
-
-  await new Promise((resolve, reject) => {
-    if (window.google?.maps) return resolve(true);
-    const existing = document.querySelector("script[data-google-maps-js]");
-    if (existing) {
-      existing.addEventListener("load", () => resolve(true), { once: true });
-      existing.addEventListener("error", reject, { once: true });
-      return;
-    }
-    const s = document.createElement("script");
-    s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}`;
-    s.async = true;
-    s.defer = true;
-    s.dataset.googleMapsJs = "1";
-    s.onload = () => resolve(true);
-    s.onerror = reject;
-    document.head.appendChild(s);
-  }).catch(() => {
-    setStatus("error", "Google Maps failed to load.");
-  });
-
-  if (!window.google?.maps) return;
-  gmap = new google.maps.Map(mapEl, { center, zoom: 12, mapTypeControl: false, streetViewControl: false });
-  infoWindow = new google.maps.InfoWindow();
-  setMapCenter(center.lat, center.lng, "Search center");
-}
-
-document.getElementById("searchForm")?.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const query = document.getElementById("queryInput").value.trim();
-  const location = document.getElementById("locationInput").value.trim();
-  const radius_km = Number(document.getElementById("radiusInput").value) || 10;
-  const limit = Number(document.getElementById("limitInput").value) || 25;
-  const scrape_emails = document.getElementById("scrapeEmailsCheck").checked;
-  const only_website = document.getElementById("onlyWebsiteCheck").checked;
-  const only_email = document.getElementById("onlyEmailCheck").checked;
-
-  setStatus("loading", `Searching "${query}" in ${location}...`);
-  try {
-    const res = await apiFetch("/api/scrape", {
-      method: "POST",
-      body: JSON.stringify({
-        query, location,
-        lat: currentCoords.lat, lng: currentCoords.lng,
-        radius_km, limit, scrape_emails, only_website, only_email,
-      }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data?.detail || `HTTP ${res.status}`);
-
-    const leads = Array.isArray(data.leads) ? data.leads : [];
-    renderLeads(leads);
-    toggleSheet(true);
-
-    const history = getSearchHistory();
-    history.unshift({
-      id: Date.now(), query, location, lat: currentCoords.lat, lng: currentCoords.lng,
-      radiusKm: radius_km, timestamp: new Date().toISOString(), resultsCount: leads.length, leads,
-    });
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, 50)));
-    updateHistoryBadge();
-    setStatus("ok", `Found ${leads.length} leads.`);
-  } catch (err) {
-    setStatus("error", err?.message || "Failed to fetch");
-  }
-});
-
-document.getElementById("csvBtn")?.addEventListener("click", () => {
-  if (!currentLeads.length) return;
-  const cols = ["name", "category", "phone", "email", "website", "address", "maps_url"];
-  const csv = [
-    cols.join(","),
-    ...currentLeads.map((r) => cols.map((c) => `"${String(r[c] ?? "").replace(/"/g, '""')}"`).join(",")),
-  ].join("\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "globeleads.csv";
-  a.click();
-  URL.revokeObjectURL(url);
-});
-let centerMarker = null;
-
-function setMapCenter(lat, lng, label = "") {
-  currentCoords = { lat: Number(lat), lng: Number(lng) };
-  if (gmap && window.google?.maps) {
-    const pos = { lat: currentCoords.lat, lng: currentCoords.lng };
-    gmap.setCenter(pos);
-    gmap.setZoom(12);
-    if (!centerMarker) {
-      centerMarker = new google.maps.Marker({ position: pos, map: gmap, title: label || "Search center" });
-    } else {
-      centerMarker.setPosition(pos);
-    }
-  }
-  const note = document.getElementById("coordsNote");
-  if (note) note.textContent = `Pinned map center: ${currentCoords.lat.toFixed(4)}, ${currentCoords.lng.toFixed(4)}`;
-}
-
-async function pinLocationFromInput() {
-  const loc = document.getElementById("locationInput")?.value.trim();
-  if (!loc) return;
-  const topChip = document.getElementById("pinBtnTop");
-  if (topChip) topChip.textContent = loc;
-  setStatus("loading", `Pinning "${loc}"...`);
-
-  if (window.google?.maps?.Geocoder) {
-    const geocoder = new google.maps.Geocoder();
-    const hit = await new Promise((resolve) => {
-      geocoder.geocode({ address: loc }, (results, status) => {
-        if (status === "OK" && results?.[0]?.geometry?.location) {
-          const g = results[0].geometry.location;
-          resolve({ lat: g.lat(), lng: g.lng() });
-        } else {
-          resolve(null);
-        }
-      });
-    });
-    if (hit) {
-      setMapCenter(hit.lat, hit.lng, loc);
-      setStatus("ok", `Pinned ${loc}.`);
-      return;
-    }
-  }
-
-  try {
-    const res = await apiFetch(`/api/geocode?q=${encodeURIComponent(loc)}`);
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data?.detail || `HTTP ${res.status}`);
-    const lat = data?.lat ?? data?.location?.lat;
-    const lng = data?.lng ?? data?.location?.lng;
-    if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lng))) {
-      throw new Error("Geocoder returned no coordinates.");
-    }
-    setMapCenter(lat, lng, loc);
-    setStatus("ok", `Pinned ${loc}.`);
-  } catch (err) {
-    setStatus("error", err?.message || "Could not pin location.");
-  }
-}
-
-document.getElementById("pinBtn")?.addEventListener("click", pinLocationFromInput);
-
-
-initMapView();
+    const userLabel = document.getElementById("userLabel");
+    if (userLabel) userLabel.textContent = sessionStorage.getItem(USER_KEY) || localStorage.getItem(USER_KEY) || "";
   </script>
 </body>
 </html>
