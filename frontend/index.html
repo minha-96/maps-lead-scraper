@@ -1095,7 +1095,7 @@
     // Radius diameter sync
     document.getElementById("radiusInput")?.addEventListener("input", syncDiameterNote);
 
-    // Search form submit (/scrape)
+    // Search form submit (/api/scrape)
     document.getElementById("searchForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const query = document.getElementById("queryInput").value.trim();
@@ -1109,7 +1109,7 @@
       setStatus("loading", `Searching "${query}" near ${location}...`);
 
       try {
-        const res = await apiFetch("/scrape", {
+        const res = await apiFetch("/api/scrape", {
           method: "POST",
           body: JSON.stringify({
             query,
